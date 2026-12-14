@@ -65,7 +65,7 @@ export function SettingsPanel({ event }: { event: EventDto }) {
           </Button>
         ) : (
           <p className="rounded-xl border border-line px-4 py-3 text-sm text-fg-muted">
-            투표가 시작되어 설정을 바꿀 수 없어요. 바꾸려면 투표를 초기화해서 준비 상태로 돌려야 해요. (초기화는 다음 단계에서 제공)
+            투표가 시작되어 설정을 바꿀 수 없어요. 바꾸려면 위의 "투표 초기화"로 준비 상태로 돌린 뒤 변경하세요. 투표와 결과는 모두 지워져요.
           </p>
         )}
       </Card>

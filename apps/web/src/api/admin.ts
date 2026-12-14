@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
-import type { AuditLogDto, EventDto, ParticipantDto, VotesStatusDto } from "./types";
+import type { AuditLogDto, EventDto, ParticipantDto, ResultsDto, VotesStatusDto } from "./types";
 
 const admin = { admin: true } as const;
 
@@ -47,6 +47,14 @@ export function useVotes(id: number, live: boolean) {
   });
 }
 
+export function useResults(id: number, enabled: boolean) {
+  return useQuery({
+    queryKey: [...adminKeys.event(id), "results"],
+    queryFn: () => api<ResultsDto>(`/admin/events/${id}/results`, admin),
+    enabled,
+  });
+}
+
 export function useAuditLogs(id: number) {
   return useQuery({
     queryKey: [...adminKeys.event(id), "audit"],
@@ -77,11 +85,23 @@ export function useUpdateSettings(id: number) {
   );
 }
 
-export type TransitionAction = "open" | "voting/start";
+/** 상태 전이 API 경로 (DRAFT→OPEN→VOTING→CLOSED→PUBLISHED) */
+export type TransitionAction = "open" | "voting/start" | "voting/close" | "results/publish";
 
 export function useTransition(id: number) {
   return useAdminMutation((action: TransitionAction) =>
     api<{ event: EventDto }>(`/admin/events/${id}/${action}`, { ...admin, method: "POST" }),
+  );
+}
+
+/** 투표 초기화: 투표·결과 삭제, 번호 선택 해제, 준비 상태로 */
+export function useResetVoting(id: number) {
+  return useAdminMutation(() =>
+    api<{ event: EventDto; summary: Record<string, number> }>(`/admin/events/${id}/voting/reset`, {
+      ...admin,
+      method: "POST",
+      body: { confirm: true },
+    }),
   );
 }
 

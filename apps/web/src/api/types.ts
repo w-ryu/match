@@ -68,10 +68,41 @@ export interface AuditLogDto {
   createdAt: string;
 }
 
-/** 손님 첫 화면 번호판 */
+/** 손님 첫 화면 번호판 (결과 발표 후에는 results 포함) */
 export interface BoardDto {
   event: { id: number; name: string; status: EventStatus; maxSelectionRank: number } | null;
   numbers: { number: number; claimed: boolean }[];
+  results: PublicResultsDto | null;
+}
+
+/** 손님에게 공개하는 결과: 커플 번호, 인기투표 수상 번호 */
+export interface PublicResultsDto {
+  couples: { a: number; b: number }[];
+  popular: { number: number; rank: number }[];
+}
+
+/** 관리자 결과 화면 */
+export interface ResultsDto {
+  status: EventStatus;
+  /** 계산 당시 최대 선택 순위 (순위별 득표 열 수) */
+  maxRankUsed: number;
+  matches: {
+    order: number;
+    numberA: number;
+    numberB: number;
+    rankAToB: number;
+    rankBToA: number;
+    matchScore: number;
+  }[];
+  popularity: {
+    number: number;
+    totalVotes: number;
+    totalScore: number;
+    finalRank: number;
+    isAwarded: boolean;
+    /** 길이 = maxRankUsed */
+    rankCounts: number[];
+  }[];
 }
 
 export interface GuestInfo {

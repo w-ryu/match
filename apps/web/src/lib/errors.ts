@@ -34,6 +34,9 @@ const MESSAGES: Record<string, string> = {
   NOT_ENOUGH_ACTIVE_PARTICIPANTS: "활성 번호가 2개 이상이어야 투표를 시작할 수 있어요.",
   PARTICIPANTS_LOCKED: "마감된 뒤에는 참여자 상태를 바꿀 수 없어요.",
   PARTICIPANT_NOT_FOUND: "참여자를 찾을 수 없어요.",
+  RESULTS_NOT_READY: "투표를 마감해야 결과를 볼 수 있어요.",
+  RESET_NOT_ALLOWED: "투표가 시작된 뒤에만 초기화할 수 있어요.",
+  CONFIRM_REQUIRED: "초기화 확인이 필요해요.",
 };
 
 const SETTINGS_ERRORS: Record<string, string> = {

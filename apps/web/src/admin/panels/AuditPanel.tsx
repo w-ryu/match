@@ -26,7 +26,11 @@ function describe(log: AuditLogDto): string {
       return `정원 ${b.maxParticipants} → ${a.maxParticipants}명 · 순위 ${b.maxSelectionRank} → ${a.maxSelectionRank}`;
     case "STATUS_CHANGED":
       return `${STATUS_LABEL[b.status as EventStatus]} → ${STATUS_LABEL[a.status as EventStatus]}` +
-        (a.activeCount !== undefined ? ` (활성 ${a.activeCount}명)` : "");
+        (a.matchCount !== undefined
+          ? ` (투표 ${a.voterCount}명 · 커플 ${a.matchCount}쌍)`
+          : a.activeCount !== undefined
+            ? ` (활성 ${a.activeCount}명)`
+            : "");
     case "PARTICIPANT_TOGGLED":
       return `${a.number}번 ${a.isActive ? "활성" : "비활성"}`;
     case "PARTICIPANTS_REGISTERED":
@@ -36,7 +40,7 @@ function describe(log: AuditLogDto): string {
     case "PARTICIPANT_RELEASED":
       return `${a.number}번 — 다시 고를 수 있음`;
     case "VOTING_RESET":
-      return "투표·결과 삭제, 준비 상태로";
+      return `${STATUS_LABEL[b.status as EventStatus]} → 준비 (투표 ${b.votes ?? 0}건·커플 ${b.matches ?? 0}쌍 삭제, 번호 선택 ${b.claimedNumbers ?? 0}개 해제)`;
   }
 }
 

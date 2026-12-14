@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { BallotService } from "../services/ballotService";
 import type { EventService } from "../services/eventService";
 import type { ParticipantService } from "../services/participantService";
+import type { ResultService } from "../services/resultService";
 import { toEventDto } from "./dto";
 
 const idParams = z.object({ id: z.coerce.number().int().positive() });
@@ -29,15 +30,17 @@ const settingsBody = z
 
 const participantParams = idParams.extend({ participantId: z.coerce.number().int().positive() });
 const activeBody = z.object({ isActive: z.boolean() }).strict();
+const resetBody = z.object({ confirm: z.boolean().optional() }).strict();
 const registerBody = z.object({ numbers: z.array(z.number().int()).min(1).max(20) }).strict();
 
 export interface AdminEventsDeps {
   events: EventService;
   participants: ParticipantService;
   ballots: BallotService;
+  results: ResultService;
 }
 
-export function adminEventsRouter({ events: service, participants, ballots }: AdminEventsDeps): Router {
+export function adminEventsRouter({ events: service, participants, ballots, results }: AdminEventsDeps): Router {
   const router = Router();
 
   router.get("/", async (_req, res) => {
@@ -67,6 +70,31 @@ export function adminEventsRouter({ events: service, participants, ballots }: Ad
   router.post("/:id/voting/start", async (req, res) => {
     const { id } = idParams.parse(req.params);
     res.json({ event: toEventDto(await service.startVoting(id)) });
+  });
+
+  /** 투표 마감 + 결과 계산·저장 */
+  router.post("/:id/voting/close", async (req, res) => {
+    const { id } = idParams.parse(req.params);
+    const summary = await results.close(id);
+    res.json({ event: toEventDto(await service.get(id)), summary });
+  });
+
+  router.post("/:id/results/publish", async (req, res) => {
+    const { id } = idParams.parse(req.params);
+    res.json({ event: toEventDto(await service.publish(id)) });
+  });
+
+  /** 투표 초기화: { confirm: true } 필수 */
+  router.post("/:id/voting/reset", async (req, res) => {
+    const { id } = idParams.parse(req.params);
+    const { confirm } = resetBody.parse(req.body ?? {});
+    const summary = await results.reset(id, confirm === true);
+    res.json({ event: toEventDto(await service.get(id)), summary });
+  });
+
+  router.get("/:id/results", async (req, res) => {
+    const { id } = idParams.parse(req.params);
+    res.json(await results.adminResults(id));
   });
 
   router.get("/:id/audit-logs", async (req, res) => {

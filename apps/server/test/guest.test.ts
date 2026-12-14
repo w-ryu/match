@@ -90,6 +90,7 @@ describe("손님 첫 화면 (번호판)", () => {
         { number: 2, claimed: true },
         { number: 5, claimed: false },
       ],
+      results: null, // 결과 발표 전
     });
   });
 });

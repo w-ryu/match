@@ -194,6 +194,11 @@ export class EventService {
     });
   }
 
+  /** CLOSED → PUBLISHED (손님 화면에 결과 공개) */
+  publish(id: number): Promise<EventDetail> {
+    return this.transition(id, "PUBLISHED");
+  }
+
   private async transition(
     id: number,
     to: EventStatus,

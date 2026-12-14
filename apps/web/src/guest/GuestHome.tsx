@@ -2,8 +2,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { claimNumber, guestKeys, useBoard } from "../api/guest";
-import type { BoardDto } from "../api/types";
-import { Button, CenteredPage, DiamondDivider, ErrorText, Logo, Spinner } from "../components/ui";
+import type { BoardDto, PublicResultsDto } from "../api/types";
+import { Button, CenteredPage, DiamondDivider, ErrorText, LinedTitle, Logo, Spinner } from "../components/ui";
 import { cn } from "../lib/cn";
 import { errorMessage } from "../lib/errors";
 
@@ -30,7 +30,7 @@ export function GuestHome() {
     );
   }
 
-  const { event, numbers } = board.data;
+  const { event, numbers, results } = board.data;
   if (!event) return <Message title="어서 오세요" body="지금 진행 중인 이벤트가 없어요." />;
 
   switch (event.status) {
@@ -41,7 +41,7 @@ export function GuestHome() {
     case "CLOSED":
       return <Message title="투표가 마감됐어요" body="결과 발표를 기다려 주세요." />;
     case "PUBLISHED":
-      return <Message title="매치로 가까워졌어요" body="결과 화면은 준비 중이에요." />;
+      return <ResultsBoard eventName={event.name} results={results} />;
     default:
       return <Message title="어서 오세요" body="지금 진행 중인 이벤트가 없어요." />;
   }
@@ -167,5 +167,54 @@ function ConfirmSheet({
         </div>
       </div>
     </div>
+  );
+}
+
+/** 결과 발표 화면 (포스터의 아치 모티프 + 손글씨 문구) */
+function ResultsBoard({ eventName, results }: { eventName: string; results: PublicResultsDto | null }) {
+  const couples = results?.couples ?? [];
+  const popular = results?.popular ?? [];
+
+  return (
+    <main className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col items-center gap-8 px-6 py-10 text-center">
+      <Logo size="md" />
+
+      {/* 아치 카드 */}
+      <section className="w-full rounded-t-[10rem] border border-gold-500/60 bg-gradient-to-b from-gold-300/10 to-transparent px-6 pb-8 pt-14">
+        <p className="font-script text-5xl text-gold-300">매치로 가까워졌어요</p>
+        <p className="mt-2 text-sm text-fg-muted">{eventName}</p>
+        <DiamondDivider className="mx-auto my-6 w-48" />
+        {couples.length === 0 ? (
+          <p className="text-fg-muted">이번에는 서로 선택한 커플이 없었어요.</p>
+        ) : (
+          <ul className="flex flex-wrap justify-center gap-3">
+            {couples.map((c) => (
+              <li
+                key={`${c.a}-${c.b}`}
+                className="glow flex items-center gap-3 rounded-full border border-gold-300/70 bg-ink-900 px-6 py-3 font-display text-4xl italic text-cream-100"
+              >
+                {c.a}
+                <span className="font-sans text-lg not-italic text-gold-300">♥</span>
+                {c.b}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {popular.length > 0 && (
+        <section className="w-full space-y-5">
+          <LinedTitle>popular top 3</LinedTitle>
+          <ol className="flex flex-wrap justify-center gap-x-12 gap-y-4">
+            {popular.map((p) => (
+              <li key={p.number} className="flex flex-col items-center">
+                <span className="text-xs uppercase tracking-poster text-fg-muted">{p.rank}위</span>
+                <span className="font-display text-6xl italic text-gold-gradient">{p.number}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+    </main>
   );
 }

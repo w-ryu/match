@@ -11,6 +11,7 @@ import { guestRouter, publicGuestRouter } from "./routes/guest";
 import { BallotService } from "./services/ballotService";
 import { EventService } from "./services/eventService";
 import { ParticipantService } from "./services/participantService";
+import { ResultService } from "./services/resultService";
 
 export interface AppDeps {
   db: Kysely<Database>;
@@ -46,13 +47,14 @@ export function createApp({ db, config, loginThrottle = new LoginThrottle() }: A
   const events = new EventService(db);
   const participants = new ParticipantService(db);
   const ballots = new BallotService(db);
+  const results = new ResultService(db);
 
   // 관리자
   app.use("/api/admin", adminAuthRouter(config, loginThrottle));
-  app.use("/api/admin/events", requireAdmin(config), adminEventsRouter({ events, participants, ballots }));
+  app.use("/api/admin/events", requireAdmin(config), adminEventsRouter({ events, participants, ballots, results }));
 
   // 손님
-  app.use("/api", publicGuestRouter(participants, config)); // /current, /events/:id/claim, /guest/leave
+  app.use("/api", publicGuestRouter(participants, results, config)); // /current, /events/:id/claim, /guest/leave
   app.use("/api/guest", guestRouter(participants, ballots));
 
   app.use(notFoundHandler);

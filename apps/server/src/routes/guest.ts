@@ -5,6 +5,7 @@ import { GUEST_COOKIE, getGuest, guestCookieOptions, requireGuest } from "../aut
 import type { AppConfig } from "../config";
 import type { BallotService } from "../services/ballotService";
 import type { GuestContext, ParticipantService } from "../services/participantService";
+import type { ResultService } from "../services/resultService";
 
 const eventParams = z.object({ id: z.coerce.number().int().positive() });
 const claimBody = z.object({ number: z.number().int().min(1).max(MAX_PARTICIPANTS_LIMIT) }).strict();
@@ -20,12 +21,14 @@ function toGuestDto(guest: GuestContext) {
 }
 
 /** /api — 로그인 없이 접근 (매장 공용 기기의 첫 화면) */
-export function publicGuestRouter(participants: ParticipantService, config: AppConfig): Router {
+export function publicGuestRouter(participants: ParticipantService, results: ResultService, config: AppConfig): Router {
   const router = Router();
 
-  /** 현재 이벤트와 번호판 */
+  /** 현재 이벤트와 번호판. 결과 발표 후에는 커플·인기 TOP 3도 함께 */
   router.get("/current", async (_req, res) => {
-    res.json(await participants.currentBoard());
+    const board = await participants.currentBoard();
+    const published = board.event?.status === "PUBLISHED";
+    res.json({ ...board, results: published ? await results.publicResults(board.event!.id) : null });
   });
 
   /** 내 번호 고르기 → 이 기기에 손님 쿠키 발급 (기기에 이전 손님 쿠키가 있으면 덮어씀) */
