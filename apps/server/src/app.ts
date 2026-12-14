@@ -6,7 +6,10 @@ import type { AppConfig } from "./config";
 import type { Database } from "./db/schema";
 import { errorHandler, notFoundHandler } from "./errors";
 import { adminEventsRouter } from "./routes/adminEvents";
+import { guestRouter, publicEventsRouter } from "./routes/guest";
+import { BallotService } from "./services/ballotService";
 import { EventService } from "./services/eventService";
+import { ParticipantService } from "./services/participantService";
 
 export interface AppDeps {
   db: Kysely<Database>;
@@ -29,8 +32,16 @@ export function createApp({ db, config }: AppDeps): Express {
   });
 
   const events = new EventService(db);
+  const participants = new ParticipantService(db);
+  const ballots = new BallotService(db);
+
+  // 관리자
   app.use("/api/admin", adminAuthRouter(config));
-  app.use("/api/admin/events", requireAdmin(config), adminEventsRouter(events));
+  app.use("/api/admin/events", requireAdmin(config), adminEventsRouter({ events, participants, ballots }));
+
+  // 손님
+  app.use("/api/events", publicEventsRouter(participants, config));
+  app.use("/api/guest", guestRouter(participants, ballots));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

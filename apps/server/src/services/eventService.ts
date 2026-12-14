@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
+import { sql, type Kysely, type Transaction } from "kysely";
 import {
   DEFAULT_MAX_PARTICIPANTS,
   canTransition,
@@ -9,11 +9,12 @@ import {
   validateStartVoting,
   type EventStatus,
 } from "@match/shared";
-import type { Database, EventsTable } from "../db/schema";
+import type { Database } from "../db/schema";
 import { AppError } from "../errors";
 import { writeAudit } from "./audit";
+import { lockEvent, type EventRow } from "./locks";
 
-export type EventRow = Selectable<EventsTable>;
+export type { EventRow };
 type Db = Kysely<Database> | Transaction<Database>;
 
 export interface EventCounts {
@@ -241,16 +242,8 @@ export class EventService {
 
   // ── 내부 ────────────────────────────────────────────────
 
-  /** 이벤트 행 잠금. 같은 이벤트의 다른 변경·투표 제출은 이 트랜잭션이 끝날 때까지 대기 */
-  private async lockEvent(trx: Transaction<Database>, id: number): Promise<EventRow> {
-    const event = await trx
-      .selectFrom("events")
-      .selectAll()
-      .where("id", "=", id)
-      .forUpdate()
-      .executeTakeFirst();
-    if (!event) throw AppError.notFound("EVENT_NOT_FOUND");
-    return event;
+  private lockEvent(trx: Transaction<Database>, id: number): Promise<EventRow> {
+    return lockEvent(trx, id, "update");
   }
 
   private async counts(db: Db, eventId: number): Promise<EventCounts> {

@@ -66,3 +66,31 @@ export async function createEvent(
     .expect(201);
   return res.body.event as { id: number; [key: string]: unknown };
 }
+
+/** 손님 n명 입장 (각자 쿠키를 가진 agent). 이벤트는 OPEN 상태여야 한다 */
+export async function joinGuests(ctx: TestContext, entryCode: string, count: number) {
+  const guests = [];
+  for (let i = 0; i < count; i++) {
+    const agent = request.agent(ctx.app);
+    const res = await agent.post(`/api/events/${entryCode}/join`).send({}).expect(201);
+    guests.push({ agent, number: res.body.me.number as number });
+  }
+  return guests;
+}
+
+/** 이벤트 생성 → 입장 시작 → 손님 n명 입장 → (선택) 투표 시작 */
+export async function setupEvent(
+  ctx: TestContext,
+  opts: { people: number; maxSelectionRank: number; maxParticipants?: number; startVoting?: boolean },
+) {
+  const event = await createEvent(ctx, {
+    maxParticipants: opts.maxParticipants ?? 20,
+    maxSelectionRank: opts.maxSelectionRank,
+  });
+  await ctx.admin.post(`/api/admin/events/${event.id}/open`).expect(200);
+  const guests = await joinGuests(ctx, event.entryCode as string, opts.people);
+  if (opts.startVoting ?? true) {
+    await ctx.admin.post(`/api/admin/events/${event.id}/voting/start`).expect(200);
+  }
+  return { eventId: event.id, entryCode: event.entryCode as string, guests };
+}

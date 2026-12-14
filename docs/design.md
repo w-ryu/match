@@ -295,8 +295,9 @@ CREATE TABLE event_audit_logs (
 
 ```json
 PUT /api/guest/ballot
-{ "targetIds": [12, 7, 3] }     // 12 = 1순위, 7 = 2순위, 3 = 3순위
+{ "targetNumbers": [12, 7, 3] }     // 참여 번호. 12번 = 1순위, 7번 = 2순위, 3번 = 3순위
 ```
+손님 API는 내부 참여자 ID 대신 참여 번호를 씁니다(화면에 보이는 값이고, 이벤트 안에서 고유). 서버가 번호를 ID로 바꿔 저장합니다.
 
 트랜잭션 안에서 검증:
 1. 이벤트 `FOR SHARE` 락, `status = VOTING`

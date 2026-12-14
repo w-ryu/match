@@ -1,6 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
+import type { BallotService } from "../services/ballotService";
 import type { EventService } from "../services/eventService";
+import type { ParticipantService } from "../services/participantService";
 import { toEventDto } from "./dto";
 
 const idParams = z.object({ id: z.coerce.number().int().positive() });
@@ -25,7 +27,16 @@ const settingsBody = z
     message: "변경할 값이 없습니다",
   });
 
-export function adminEventsRouter(service: EventService): Router {
+const participantParams = idParams.extend({ participantId: z.coerce.number().int().positive() });
+const activeBody = z.object({ isActive: z.boolean() }).strict();
+
+export interface AdminEventsDeps {
+  events: EventService;
+  participants: ParticipantService;
+  ballots: BallotService;
+}
+
+export function adminEventsRouter({ events: service, participants, ballots }: AdminEventsDeps): Router {
   const router = Router();
 
   router.get("/", async (_req, res) => {
@@ -70,6 +81,26 @@ export function adminEventsRouter(service: EventService): Router {
         createdAt: l.created_at,
       })),
     });
+  });
+
+  // ── 참여자 ──────────────────────────────────────────────
+
+  router.get("/:id/participants", async (req, res) => {
+    const { id } = idParams.parse(req.params);
+    res.json({ participants: await participants.listForAdmin(id) });
+  });
+
+  router.patch("/:id/participants/:participantId", async (req, res) => {
+    const { id, participantId } = participantParams.parse(req.params);
+    const { isActive } = activeBody.parse(req.body);
+    res.json({ participant: await participants.setActive(id, participantId, isActive) });
+  });
+
+  // ── 투표 현황 (순위 컬럼 수 = maxSelectionRank) ─────────
+
+  router.get("/:id/votes", async (req, res) => {
+    const { id } = idParams.parse(req.params);
+    res.json(await ballots.adminStatus(id));
   });
 
   return router;
