@@ -1,6 +1,7 @@
-import { Link, Outlet } from "react-router";
+import { Link, Outlet, useLocation } from "react-router";
 import { adminSession, useAdminToken } from "../api/client";
 import { Button, Logo } from "../components/ui";
+import { cn } from "../lib/cn";
 import { LockScreen } from "./LockScreen";
 
 /**
@@ -9,18 +10,33 @@ import { LockScreen } from "./LockScreen";
  */
 export function AdminLayout() {
   const token = useAdminToken();
+  const { pathname } = useLocation();
   if (!token) return <LockScreen />;
+
+  const onList = pathname === "/admin" || pathname === "/admin/";
 
   return (
     <div className="mx-auto min-h-dvh w-full max-w-6xl px-5 py-6">
       <header className="mb-8 flex items-center justify-between gap-4">
         <Link to="/admin" className="flex items-baseline gap-3">
           <Logo size="sm" />
-          <span className="text-xs uppercase tracking-poster text-fg-muted">admin</span>
+          <span className="hidden text-xs uppercase tracking-poster text-fg-muted sm:inline">admin</span>
         </Link>
-        <Button variant="ghost" onClick={() => adminSession.clear()}>
-          잠그기
-        </Button>
+        <nav className="flex items-center gap-1">
+          <Link
+            to="/admin"
+            aria-current={onList ? "page" : undefined}
+            className={cn(
+              "inline-flex min-h-11 items-center rounded-full px-4 text-sm transition-colors",
+              onList ? "text-gold-300" : "text-fg-muted hover:text-fg",
+            )}
+          >
+            이벤트 목록
+          </Link>
+          <Button variant="ghost" onClick={() => adminSession.clear()}>
+            잠그기
+          </Button>
+        </nav>
       </header>
       <Outlet />
     </div>

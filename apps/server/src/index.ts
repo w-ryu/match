@@ -32,13 +32,26 @@ if (process.env.NODE_ENV !== "production") loadDotEnv(path.resolve(".env"));
 
 const config = loadConfig(process.env);
 
+/** 접속 주소에서 비밀번호를 뺀 "호스트:포트/DB" (로그용) */
+function describeDatabase(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.hostname}:${u.port || 5432}${u.pathname}`;
+  } catch {
+    return "(주소 형식 확인 필요)";
+  }
+}
+
 const database: DatabaseHandle = config.databaseUrl
   ? createPgDatabase(config.databaseUrl, config.databaseSsl)
   : await createPgliteDatabase(path.resolve(config.pgliteDir));
 
 const applied = await migrate(database, path.resolve(config.migrationsDir));
 if (applied.length > 0) console.log(`[db] migrations applied: ${applied.join(", ")}`);
-console.log(`[db] ${config.databaseUrl ? "PostgreSQL" : `PGlite (${config.pgliteDir})`}`);
+console.log(`[db] ${config.databaseUrl ? `PostgreSQL ${describeDatabase(config.databaseUrl)}` : `PGlite (${config.pgliteDir})`}`);
+if (config.databaseUrl && config.nodeEnv !== "production" && !/localhost|127\.0\.0\.1/.test(config.databaseUrl)) {
+  console.warn("[db] ⚠ 원격 DB에 연결됨 — 로컬에서 만든 이벤트·투표·초기화가 운영 데이터에 그대로 반영돼요");
+}
 
 const server = createApp({ db: database.db, config }).listen(config.port, () => {
   console.log(`[server] http://localhost:${config.port}`);
