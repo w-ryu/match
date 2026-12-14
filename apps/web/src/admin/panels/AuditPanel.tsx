@@ -23,7 +23,10 @@ function describe(log: AuditLogDto): string {
     case "EVENT_CREATED":
       return `정원 ${a.maxParticipants}명 · 최대 ${a.maxSelectionRank}순위`;
     case "SETTINGS_CHANGED":
-      return `정원 ${b.maxParticipants} → ${a.maxParticipants}명 · 순위 ${b.maxSelectionRank} → ${a.maxSelectionRank}`;
+      return (
+        `정원 ${b.maxParticipants} → ${a.maxParticipants}명 · 순위 ${b.maxSelectionRank} → ${a.maxSelectionRank}` +
+        (Array.isArray(a.removedNumbers) ? ` (${(a.removedNumbers as number[]).join(", ")}번 등록 삭제)` : "")
+      );
     case "STATUS_CHANGED":
       return `${STATUS_LABEL[b.status as EventStatus]} → ${STATUS_LABEL[a.status as EventStatus]}` +
         (a.matchCount !== undefined

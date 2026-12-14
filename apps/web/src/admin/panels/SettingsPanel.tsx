@@ -19,14 +19,15 @@ export function SettingsPanel({ event }: { event: EventDto }) {
   }, [event.maxParticipants, event.maxSelectionRank]);
 
   const editable = event.settingsEditable;
-  // 등록된 가장 큰 번호보다 정원을 줄일 수 없음 (서버도 검증)
-  const participantOptions = range(MAX_PARTICIPANTS_LIMIT - MIN_PARTICIPANTS + 1, MIN_PARTICIPANTS).filter(
-    (n) => n >= event.highestNumber,
-  );
+  // 정원은 2~20 어디로든 바꿀 수 있다. 줄이면 범위 밖 번호 등록은 서버가 함께 삭제한다 (이력에 기록)
+  const participantOptions = range(MAX_PARTICIPANTS_LIMIT - MIN_PARTICIPANTS + 1, MIN_PARTICIPANTS);
+
   // 순위 선택지는 지금 고른 정원 기준. 범위를 넘으면 서버가 거부한다 (자동 보정 없음)
   const rankOptions = range(Math.max(maxParticipants - 1, maxSelectionRank));
   const rankTooHigh = maxSelectionRank > maxParticipants - 1;
   const dirty = maxParticipants !== event.maxParticipants || maxSelectionRank !== event.maxSelectionRank;
+  // 설정을 그대로 두어도 1~정원 중 빠진 번호가 있으면 저장으로 채울 수 있다
+  const missingCount = Math.max(maxParticipants - Math.min(event.registeredCount, maxParticipants), 0);
   const activeLimit = event.limits.maxSelectionRankByActive;
 
   return (
@@ -53,12 +54,17 @@ export function SettingsPanel({ event }: { event: EventDto }) {
         </div>
 
         {rankTooHigh && <ErrorText>정원이 {maxParticipants}명이면 최대 {maxParticipants - 1}순위까지 가능해요.</ErrorText>}
+        {editable && !rankTooHigh && (
+          <p className="text-sm text-fg-muted">
+            저장하면 <span className="text-fg">1~{maxParticipants}번</span>이 번호판에 등록돼요. 이미 등록된 번호는 그대로예요.
+          </p>
+        )}
         <ErrorText>{update.isError && errorMessage(update.error)}</ErrorText>
 
         {editable ? (
           <Button
             className="w-full"
-            disabled={!dirty || rankTooHigh || update.isPending}
+            disabled={(!dirty && missingCount === 0) || rankTooHigh || update.isPending}
             onClick={() => update.mutate({ maxParticipants, maxSelectionRank })}
           >
             저장

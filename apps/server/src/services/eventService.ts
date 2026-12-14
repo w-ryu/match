@@ -134,22 +134,57 @@ export class EventService {
         throw new AppError(409, "SETTINGS_LOCKED", { status: event.status });
       }
 
-      const counts = await eventCounts(trx, id);
       const next = {
         maxParticipants: patch.maxParticipants ?? event.max_participants,
         maxSelectionRank: patch.maxSelectionRank ?? event.max_selection_rank,
       };
 
-      // 자동 보정하지 않는다: 정원을 줄여서 순위가 범위를 넘으면 거부
-      const errors = validateSettings({ ...next, highestRegisteredNumber: counts.highestNumber });
+      /*
+       * 정원을 줄이면 범위 밖(새 정원보다 큰) 번호 등록을 함께 삭제한다.
+       * 설정을 바꿀 수 있는 준비·대기 상태에서는 손님이 번호를 고르거나 투표할 수 없어서
+       * (초기화하면 선택도 모두 해제됨) 지워도 잃는 데이터가 없다.
+       * 그래도 혹시 기기가 고른 번호가 있으면 지우지 않고 거부한다.
+       */
+      const outOfRange = await trx
+        .selectFrom("participants")
+        .select(["id", "number", "token_hash"])
+        .where("event_id", "=", id)
+        .where("number", ">", next.maxParticipants)
+        .orderBy("number")
+        .execute();
+      const lockedHighest = Math.max(0, ...outOfRange.filter((p) => p.token_hash !== null).map((p) => p.number));
+
+      // 순위는 자동 보정하지 않는다: 정원을 줄여서 순위가 범위를 넘으면 거부
+      const errors = validateSettings({ ...next, highestRegisteredNumber: lockedHighest });
       if (errors.length > 0) {
-        throw new AppError(422, "INVALID_SETTINGS", { errors, highestRegisteredNumber: counts.highestNumber });
+        throw new AppError(422, "INVALID_SETTINGS", { errors, highestRegisteredNumber: lockedHighest });
       }
+
+      // 저장하면 1 ~ 정원 번호를 모두 등록한다 (이미 있는 번호는 그대로)
+      const registered = new Set(
+        (await trx.selectFrom("participants").select("number").where("event_id", "=", id).execute()).map((p) => p.number),
+      );
+      const missingNumbers = Array.from({ length: next.maxParticipants }, (_, i) => i + 1).filter((n) => !registered.has(n));
 
       const unchanged =
         next.maxParticipants === event.max_participants &&
         next.maxSelectionRank === event.max_selection_rank;
-      if (unchanged) return { event, counts };
+      if (unchanged) {
+        await this.registerNumbers(trx, id, missingNumbers, event.status);
+        return { event, counts: await eventCounts(trx, id) };
+      }
+
+      const removedNumbers = outOfRange.map((p) => p.number);
+      if (removedNumbers.length > 0) {
+        await trx
+          .deleteFrom("participants")
+          .where(
+            "id",
+            "in",
+            outOfRange.map((p) => p.id),
+          )
+          .execute();
+      }
 
       const updated = await trx
         .updateTable("events")
@@ -167,9 +202,27 @@ export class EventService {
         action: "SETTINGS_CHANGED",
         actor: this.actor,
         before: settingsSnapshot(event),
-        after: settingsSnapshot(updated),
+        after: { ...settingsSnapshot(updated), ...(removedNumbers.length > 0 ? { removedNumbers } : {}) },
       });
-      return { event: updated, counts };
+      await this.registerNumbers(trx, id, missingNumbers, event.status);
+      return { event: updated, counts: await eventCounts(trx, id) };
+    });
+  }
+
+  /** 빠진 번호 등록 + 이력 (설정 저장 시) */
+  private async registerNumbers(trx: Transaction<Database>, eventId: number, numbers: number[], status: EventStatus) {
+    if (numbers.length === 0) return;
+    await trx
+      .insertInto("participants")
+      .values(numbers.map((number) => ({ event_id: eventId, number, token_hash: null })))
+      .onConflict((oc) => oc.columns(["event_id", "number"]).doNothing())
+      .execute();
+    await writeAudit(trx, {
+      eventId,
+      action: "PARTICIPANTS_REGISTERED",
+      actor: this.actor,
+      before: null,
+      after: { numbers, status, via: "settings" },
     });
   }
 

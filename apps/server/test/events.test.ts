@@ -69,12 +69,35 @@ describe("설정 변경", () => {
     expect(after.body.event).toMatchObject({ maxParticipants: 10, maxSelectionRank: 7 });
   });
 
-  it("등록된 가장 큰 번호보다 정원을 낮출 수 없다", async () => {
+  it("정원을 줄이면 범위 밖 번호 등록이 함께 삭제된다 (이력에 기록)", async () => {
+    const event = await createEvent(ctx);
+    await registerNumbers(ctx, event.id, Array.from({ length: 20 }, (_, i) => i + 1));
+    const res = await settings(event.id, { maxParticipants: 10 }).expect(200);
+    expect(res.body.event).toMatchObject({ maxParticipants: 10, registeredCount: 10, highestNumber: 10 });
+
+    const logs = (await ctx.admin.get(`/api/admin/events/${event.id}/audit-logs`)).body.logs;
+    expect(logs[0]).toMatchObject({
+      action: "SETTINGS_CHANGED",
+      before: { maxParticipants: 20 },
+      after: { maxParticipants: 10, removedNumbers: [11, 12, 13, 14, 15, 16, 17, 18, 19, 20] },
+    });
+  });
+
+  it("정원을 줄일 때 순위가 범위를 넘으면 번호도 지우지 않고 거부", async () => {
+    const event = await createEvent(ctx, { maxSelectionRank: 7 });
+    await registerNumbers(ctx, event.id, [1, 2, 9]);
+    const res = await settings(event.id, { maxParticipants: 5 }).expect(422);
+    expect(res.body.error.details.errors).toEqual(["INVALID_MAX_SELECTION_RANK"]);
+    const after = await ctx.admin.get(`/api/admin/events/${event.id}`);
+    expect(after.body.event).toMatchObject({ maxParticipants: 20, registeredCount: 3 });
+  });
+
+  it("기기가 고른 번호가 범위 밖이면 정원을 줄일 수 없다", async () => {
     const event = await createEvent(ctx);
     await registerNumbers(ctx, event.id, [1, 2, 8]);
+    await ctx.db.updateTable("participants").set({ token_hash: "x" }).where("event_id", "=", event.id).where("number", "=", 8).execute();
     const res = await settings(event.id, { maxParticipants: 6 }).expect(422);
     expect(res.body.error.details).toMatchObject({ errors: ["MAX_PARTICIPANTS_BELOW_REGISTERED"], highestRegisteredNumber: 8 });
-    await settings(event.id, { maxParticipants: 8 }).expect(200);
   });
 
   it("빈 요청·알 수 없는 필드는 400", async () => {
@@ -144,11 +167,10 @@ describe("투표 시작 (실제 활성 인원 검증)", () => {
 });
 
 describe("변경 이력", () => {
-  it("생성·설정 변경·상태 전이가 순서대로 기록된다", async () => {
+  it("생성·설정 변경(번호 자동 등록)·상태 전이가 순서대로 기록된다", async () => {
     const event = await createEvent(ctx, { maxParticipants: 10 });
-    await settings(event.id, { maxSelectionRank: 4 }).expect(200);
-    await settings(event.id, { maxSelectionRank: 4 }).expect(200); // 변경 없음 → 기록 안 함
-    await addParticipants(ctx.db, event.id, 5);
+    await settings(event.id, { maxSelectionRank: 4 }).expect(200); // 1~10번 자동 등록
+    await settings(event.id, { maxSelectionRank: 4 }).expect(200); // 변경도, 빠진 번호도 없음 → 기록 안 함
     await open(event.id).expect(200);
     await startVoting(event.id).expect(200);
     await settings(event.id, { maxSelectionRank: 2 }).expect(409); // 실패 → 기록 안 함
@@ -158,6 +180,7 @@ describe("변경 이력", () => {
     expect(logs.map((l) => l.action)).toEqual([
       "EVENT_CREATED",
       "SETTINGS_CHANGED",
+      "PARTICIPANTS_REGISTERED",
       "STATUS_CHANGED",
       "STATUS_CHANGED",
     ]);
@@ -165,6 +188,28 @@ describe("변경 이력", () => {
       before: { maxParticipants: 10, maxSelectionRank: 3 },
       after: { maxParticipants: 10, maxSelectionRank: 4 },
     });
-    expect(logs[3]).toMatchObject({ before: { status: "OPEN" }, after: { status: "VOTING", activeCount: 5 } });
+    expect(logs[2]).toMatchObject({ after: { numbers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], via: "settings" } });
+    expect(logs[4]).toMatchObject({ before: { status: "OPEN" }, after: { status: "VOTING", activeCount: 10 } });
+  });
+});
+
+describe("설정 저장 = 번호 등록", () => {
+  it("저장하면 1~정원 번호가 등록되고, 이미 있는 번호·상태는 그대로", async () => {
+    const event = await createEvent(ctx, { maxParticipants: 8 });
+    await registerNumbers(ctx, event.id, [3]);
+    await ctx.admin
+      .patch(`/api/admin/events/${event.id}/participants/${(await ctx.db.selectFrom("participants").select("id").where("event_id", "=", event.id).executeTakeFirstOrThrow()).id}`)
+      .send({ isActive: false })
+      .expect(200);
+
+    const res = await settings(event.id, { maxParticipants: 8 }).expect(200); // 설정은 그대로, 빠진 번호만 채움
+    expect(res.body.event).toMatchObject({ registeredCount: 8, activeCount: 7, highestNumber: 8 });
+  });
+
+  it("정원을 늘리면 늘어난 번호까지 등록", async () => {
+    const event = await createEvent(ctx, { maxParticipants: 5 });
+    await settings(event.id, { maxParticipants: 5 }).expect(200);
+    const res = await settings(event.id, { maxParticipants: 9 }).expect(200);
+    expect(res.body.event).toMatchObject({ maxParticipants: 9, registeredCount: 9 });
   });
 });
