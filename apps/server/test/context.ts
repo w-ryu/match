@@ -22,7 +22,7 @@ export const TEST_CONFIG: AppConfig = {
   secureCookies: false,
 };
 
-/** 테스트 파일마다 새 메모리 DB + 앱 + 로그인된 관리자 클라이언트 */
+/** 테스트 파일마다 새 메모리 DB + 앱 + 잠금 해제된 관리자 클라이언트 */
 export async function createTestContext() {
   const database = await createPgliteDatabase();
   await migrate(database, MIGRATIONS_DIR);
@@ -38,21 +38,16 @@ export async function createTestContext() {
 export type TestContext = Awaited<ReturnType<typeof createTestContext>>;
 
 /**
- * 참여자 직접 추가 (입장 API는 3단계에서 구현).
+ * 참여자 직접 추가 (API를 거치지 않는 DB 테스트용).
  * inactive: 뒤에서부터 몇 명을 비활성으로 만들지
  */
-export async function addParticipants(
-  db: Kysely<Database>,
-  eventId: number,
-  count: number,
-  inactive = 0,
-) {
+export async function addParticipants(db: Kysely<Database>, eventId: number, count: number, inactive = 0) {
   if (count === 0) return [];
   const rows = Array.from({ length: count }, (_, i) => ({
     event_id: eventId,
     number: i + 1,
     is_active: i < count - inactive,
-    token_hash: `test-${eventId}-${i + 1}`,
+    token_hash: null,
   }));
   return db.insertInto("participants").values(rows).returning(["id", "number"]).execute();
 }
@@ -68,30 +63,38 @@ export async function createEvent(
   return res.body.event as { id: number; [key: string]: unknown };
 }
 
-/** 손님 n명 입장 (각자 쿠키를 가진 agent). 이벤트는 OPEN 상태여야 한다 */
-export async function joinGuests(ctx: TestContext, entryCode: string, count: number) {
-  const guests = [];
-  for (let i = 0; i < count; i++) {
-    const agent = request.agent(ctx.app);
-    const res = await agent.post(`/api/events/${entryCode}/join`).send({}).expect(201);
-    guests.push({ agent, number: res.body.me.number as number });
-  }
-  return guests;
+/** 관리자 API로 번호 등록 */
+export async function registerNumbers(ctx: TestContext, eventId: number, numbers: number[]) {
+  return ctx.admin.post(`/api/admin/events/${eventId}/participants`).send({ numbers }).expect(201);
 }
 
-/** 이벤트 생성 → 입장 시작 → 손님 n명 입장 → (선택) 투표 시작 */
+/** 공용 기기에서 번호 고르기 → 쿠키를 가진 agent (투표 중이어야 함) */
+export async function claim(ctx: TestContext, eventId: number, number: number) {
+  const agent = request.agent(ctx.app);
+  await agent.post(`/api/events/${eventId}/claim`).send({ number }).expect(201);
+  return agent;
+}
+
+/** 이벤트 생성 → 1~people번 등록 → 대기 → 투표 시작 → 각 번호 선택 */
 export async function setupEvent(
   ctx: TestContext,
-  opts: { people: number; maxSelectionRank: number; maxParticipants?: number; startVoting?: boolean },
+  opts: { people: number; maxSelectionRank: number; maxParticipants?: number },
 ) {
   const event = await createEvent(ctx, {
     maxParticipants: opts.maxParticipants ?? 20,
     maxSelectionRank: opts.maxSelectionRank,
   });
+  const numbers = Array.from({ length: opts.people }, (_, i) => i + 1);
+  await registerNumbers(ctx, event.id, numbers);
   await ctx.admin.post(`/api/admin/events/${event.id}/open`).expect(200);
-  const guests = await joinGuests(ctx, event.entryCode as string, opts.people);
-  if (opts.startVoting ?? true) {
-    await ctx.admin.post(`/api/admin/events/${event.id}/voting/start`).expect(200);
-  }
-  return { eventId: event.id, entryCode: event.entryCode as string, guests };
+  await ctx.admin.post(`/api/admin/events/${event.id}/voting/start`).expect(200);
+
+  const guests = [];
+  for (const number of numbers) guests.push({ number, agent: await claim(ctx, event.id, number) });
+  return { eventId: event.id, guests };
+}
+
+export async function participantId(ctx: TestContext, eventId: number, number: number): Promise<number> {
+  const res = await ctx.admin.get(`/api/admin/events/${eventId}/participants`).expect(200);
+  return res.body.participants.find((p: { number: number }) => p.number === number).id;
 }

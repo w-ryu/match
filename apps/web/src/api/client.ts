@@ -67,7 +67,9 @@ export async function api<T>(path: string, { method = "GET", body, admin = false
 
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    const error = new ApiError(res.status, data?.error?.code ?? "UNKNOWN_ERROR", data?.error?.details ?? {});
+    // 서버 오류 형식({ error: { code } })이 아닌 5xx = 개발 프록시·배포 프록시가 API 서버에 닿지 못한 경우
+    const code: string = data?.error?.code ?? (res.status >= 500 ? "SERVER_UNREACHABLE" : "UNKNOWN_ERROR");
+    const error = new ApiError(res.status, code, data?.error?.details ?? {});
     // 토큰 만료·서버 재시작 등 → 다시 잠금 화면
     if (admin && res.status === 401) adminSession.clear();
     throw error;

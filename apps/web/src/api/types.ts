@@ -5,12 +5,16 @@ export type { EventStatus };
 export interface EventDto {
   id: number;
   name: string;
-  entryCode: string;
   status: EventStatus;
   maxParticipants: number;
   maxSelectionRank: number;
-  joinedCount: number;
+  /** 관리자가 등록한 번호 수 */
+  registeredCount: number;
   activeCount: number;
+  /** 손님이 기기에서 고른 번호 수 */
+  claimedCount: number;
+  /** 등록된 가장 큰 번호 (정원을 이보다 줄일 수 없음) */
+  highestNumber: number;
   settingsEditable: boolean;
   resettable: boolean;
   limits: { maxSelectionRankBySettings: number; maxSelectionRankByActive: number };
@@ -23,7 +27,9 @@ export interface ParticipantDto {
   number: number;
   nickname: string | null;
   isActive: boolean;
-  joinedAt: string;
+  registeredAt: string;
+  /** 손님이 기기에서 이 번호를 고른 시각. null이면 아직 아무도 안 고름 */
+  claimedAt: string | null;
   submittedAt: string | null;
 }
 
@@ -47,21 +53,29 @@ export interface VotesStatusDto {
 
 export interface AuditLogDto {
   id: number;
-  action: "EVENT_CREATED" | "SETTINGS_CHANGED" | "STATUS_CHANGED" | "VOTING_RESET" | "PARTICIPANT_TOGGLED";
+  action:
+    | "EVENT_CREATED"
+    | "SETTINGS_CHANGED"
+    | "STATUS_CHANGED"
+    | "VOTING_RESET"
+    | "PARTICIPANT_TOGGLED"
+    | "PARTICIPANTS_REGISTERED"
+    | "PARTICIPANT_REMOVED"
+    | "PARTICIPANT_RELEASED";
   actor: string;
   before: Record<string, unknown> | null;
   after: Record<string, unknown> | null;
   createdAt: string;
 }
 
-export interface PublicEventDto {
-  name: string;
-  status: EventStatus;
-  joinable: boolean;
+/** 손님 첫 화면 번호판 */
+export interface BoardDto {
+  event: { id: number; name: string; status: EventStatus; maxSelectionRank: number } | null;
+  numbers: { number: number; claimed: boolean }[];
 }
 
 export interface GuestInfo {
-  event: { name: string; status: EventStatus; entryCode: string; maxSelectionRank: number };
+  event: { id: number; name: string; status: EventStatus; maxSelectionRank: number };
   me: { number: number; nickname: string | null; isActive: boolean };
 }
 

@@ -19,9 +19,9 @@ export function SettingsPanel({ event }: { event: EventDto }) {
   }, [event.maxParticipants, event.maxSelectionRank]);
 
   const editable = event.settingsEditable;
-  // 정원보다 적은 인원으로는 줄일 수 없음 (서버도 검증)
+  // 등록된 가장 큰 번호보다 정원을 줄일 수 없음 (서버도 검증)
   const participantOptions = range(MAX_PARTICIPANTS_LIMIT - MIN_PARTICIPANTS + 1, MIN_PARTICIPANTS).filter(
-    (n) => n >= event.joinedCount,
+    (n) => n >= event.highestNumber,
   );
   // 순위 선택지는 지금 고른 정원 기준. 범위를 넘으면 서버가 거부한다 (자동 보정 없음)
   const rankOptions = range(Math.max(maxParticipants - 1, maxSelectionRank));
@@ -83,7 +83,7 @@ export function SettingsPanel({ event }: { event: EventDto }) {
         <div className="space-y-1 border-t border-line pt-4 text-fg-muted">
           {editable && (
             <p>
-              지금 활성 참여자 <span className="text-fg">{event.activeCount}명</span> → 투표 시작 시 최대{" "}
+              지금 활성 번호 <span className="text-fg">{event.activeCount}개</span> → 투표 시작 시 최대{" "}
               <span className="text-fg">{activeLimit}순위</span>까지 가능
             </p>
           )}

@@ -10,7 +10,10 @@ const ACTION_LABEL: Record<AuditLogDto["action"], string> = {
   SETTINGS_CHANGED: "설정 변경",
   STATUS_CHANGED: "상태 변경",
   VOTING_RESET: "투표 초기화",
-  PARTICIPANT_TOGGLED: "참여자 상태 변경",
+  PARTICIPANT_TOGGLED: "번호 활성 변경",
+  PARTICIPANTS_REGISTERED: "번호 등록",
+  PARTICIPANT_REMOVED: "번호 삭제",
+  PARTICIPANT_RELEASED: "번호 해제",
 };
 
 function describe(log: AuditLogDto): string {
@@ -26,6 +29,12 @@ function describe(log: AuditLogDto): string {
         (a.activeCount !== undefined ? ` (활성 ${a.activeCount}명)` : "");
     case "PARTICIPANT_TOGGLED":
       return `${a.number}번 ${a.isActive ? "활성" : "비활성"}`;
+    case "PARTICIPANTS_REGISTERED":
+      return `${(a.numbers as number[]).join(", ")}번`;
+    case "PARTICIPANT_REMOVED":
+      return `${b.number}번`;
+    case "PARTICIPANT_RELEASED":
+      return `${a.number}번 — 다시 고를 수 있음`;
     case "VOTING_RESET":
       return "투표·결과 삭제, 준비 상태로";
   }

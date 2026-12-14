@@ -63,8 +63,8 @@ match/
 | 상태 | 설정 변경 | 입장 | 투표 제출 |
 |---|---|---|---|
 | DRAFT | 가능 | 불가 | 불가 |
-| OPEN | 가능 | 가능 | 불가 |
-| VOTING | **불가** | 불가 **[가정]** | 가능 (마감 전 재제출 가능) |
+| OPEN | 가능 | 번호 등록 가능, 손님 화면은 "곧 투표가 시작돼요" | 불가 |
+| VOTING | **불가** | 손님이 번호 선택(claim), 늦게 온 손님 번호 추가 가능 | 가능 (다시 투표는 관리자 해제 후) |
 | CLOSED | 불가 | 불가 | 불가 |
 | PUBLISHED | 불가 | 불가 | 불가 |
 
@@ -331,14 +331,20 @@ PUT /api/guest/ballot
 | GET | `/events/:id/results` | 매칭 + 인기투표 |
 | GET | `/events/:id/audit-logs` | 변경·초기화 이력 |
 
-### 손님
+### 손님 (매장 공용 폰·태블릿)
+입장 코드·QR 없이, 사이트 첫 화면(`/`)이 곧 번호판입니다. 번호는 관리자가 등록하고 손님은 자기 번호를 고릅니다.
+
 | 메서드 | 경로 | 설명 |
 |---|---|---|
-| POST | `/api/events/:entryCode/join` | **[가정]** 다음 빈 번호 자동 부여, 손님 토큰 쿠키 발급 |
-| GET | `/api/guest/me` | 이벤트 상태, 내 번호, `maxSelectionRank`, 선택 가능한 활성 참여자 번호 |
-| GET | `/api/guest/ballot` | 내가 제출한 투표 |
-| PUT | `/api/guest/ballot` | 투표 제출/수정 |
-| GET | `/api/guest/results` | PUBLISHED일 때만: 내 매칭 결과, 인기투표 TOP 3 |
+| GET | `/api/current` | 현재 이벤트(준비가 아닌 가장 최근 이벤트)와 번호판: 활성 번호 + 선택 여부 |
+| POST | `/api/events/:id/claim` | `{ number }` 내 번호 고르기 (투표 중에만). 이 기기에 손님 쿠키 발급. 이미 선택된 번호는 `NUMBER_TAKEN` |
+| POST | `/api/guest/leave` | 다음 손님에게 넘기기: 기기의 쿠키만 삭제 (번호는 계속 선택됨) |
+| GET | `/api/guest/me` | 투표 화면 데이터: `maxSelectionRank`, 고를 수 있는 번호, 내 투표 |
+| PUT | `/api/guest/ballot` | 투표 제출 |
+
+관리자 번호 관리: `POST /admin/events/:id/participants {numbers}`(등록), `DELETE …/:pid`(투표 시작 전·미선택 번호만), `POST …/:pid/release`(해제: 다시 고를 수 있게, 이전 투표는 유지), `PATCH …/:pid {isActive}`.
+
+공용 기기 개인정보: 제출 → 완료 화면 8초 → 자동으로 번호판. 투표 화면 90초 무입력 시에도 번호판으로. 앞 손님 선택이 다음 손님에게 보이지 않게 쿠키와 화면 캐시를 모두 지움.
 
 **[가정]** 실시간 갱신은 처음에는 3초 폴링(TanStack Query `refetchInterval`), 필요하면 SSE로 교체.
 

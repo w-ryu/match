@@ -7,7 +7,7 @@ import type { AppConfig } from "./config";
 import type { Database } from "./db/schema";
 import { errorHandler, notFoundHandler } from "./errors";
 import { adminEventsRouter } from "./routes/adminEvents";
-import { guestRouter, publicEventsRouter } from "./routes/guest";
+import { guestRouter, publicGuestRouter } from "./routes/guest";
 import { BallotService } from "./services/ballotService";
 import { EventService } from "./services/eventService";
 import { ParticipantService } from "./services/participantService";
@@ -43,7 +43,7 @@ export function createApp({ db, config, loginThrottle = new LoginThrottle() }: A
   app.use("/api/admin/events", requireAdmin(config), adminEventsRouter({ events, participants, ballots }));
 
   // 손님
-  app.use("/api/events", publicEventsRouter(participants, config));
+  app.use("/api", publicGuestRouter(participants, config)); // /current, /events/:id/claim, /guest/leave
   app.use("/api/guest", guestRouter(participants, ballots));
 
   app.use(notFoundHandler);

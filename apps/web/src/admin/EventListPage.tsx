@@ -33,7 +33,7 @@ export function EventListPage() {
                     <StatusBadge status={e.status} />
                   </div>
                   <p className="mt-1 text-xs text-fg-muted">
-                    {formatDateTime(e.createdAt)} · 입장 코드 <span className="font-mono text-fg">{e.entryCode}</span>
+                    {formatDateTime(e.createdAt)} · 번호 {e.registeredCount}개 등록
                   </p>
                 </div>
                 <div className="shrink-0 text-right text-sm">

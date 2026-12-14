@@ -1,76 +1,61 @@
 import { Router } from "express";
-import { RANK_HARD_LIMIT } from "@match/shared";
+import { MAX_PARTICIPANTS_LIMIT, RANK_HARD_LIMIT } from "@match/shared";
 import { z } from "zod";
-import { GUEST_COOKIE, getGuest, guestCookieOptions, optionalGuest, requireGuest } from "../auth/guestAuth";
+import { GUEST_COOKIE, getGuest, guestCookieOptions, requireGuest } from "../auth/guestAuth";
 import type { AppConfig } from "../config";
 import type { BallotService } from "../services/ballotService";
 import type { GuestContext, ParticipantService } from "../services/participantService";
 
-const entryParams = z.object({ entryCode: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{4,12}$/) });
-
-const joinBody = z
-  .object({ nickname: z.string().trim().max(20).optional() })
-  .strict();
-
+const eventParams = z.object({ id: z.coerce.number().int().positive() });
+const claimBody = z.object({ number: z.number().int().min(1).max(MAX_PARTICIPANTS_LIMIT) }).strict();
 const ballotBody = z
   .object({ targetNumbers: z.array(z.number().int()).max(RANK_HARD_LIMIT + 1) })
   .strict();
 
 function toGuestDto(guest: GuestContext) {
   return {
-    event: {
-      name: guest.eventName,
-      status: guest.eventStatus,
-      entryCode: guest.entryCode,
-      maxSelectionRank: guest.maxSelectionRank,
-    },
+    event: { id: guest.eventId, name: guest.eventName, status: guest.eventStatus, maxSelectionRank: guest.maxSelectionRank },
     me: { number: guest.number, nickname: guest.nickname, isActive: guest.isActive },
   };
 }
 
-/** /api/events — 로그인 없이 접근 (입장 링크·QR) */
-export function publicEventsRouter(participants: ParticipantService, config: AppConfig): Router {
+/** /api — 로그인 없이 접근 (매장 공용 기기의 첫 화면) */
+export function publicGuestRouter(participants: ParticipantService, config: AppConfig): Router {
   const router = Router();
 
-  router.get("/:entryCode", async (req, res) => {
-    const { entryCode } = entryParams.parse(req.params);
-    res.json({ event: await participants.publicInfo(entryCode) });
+  /** 현재 이벤트와 번호판 */
+  router.get("/current", async (_req, res) => {
+    res.json(await participants.currentBoard());
   });
 
-  /**
-   * 입장. 같은 브라우저가 같은 이벤트에 다시 들어오면 기존 번호를 그대로 돌려준다
-   * (새로고침·QR 재스캔으로 번호가 늘어나지 않도록).
-   */
-  router.post("/:entryCode/join", async (req, res) => {
-    const { entryCode } = entryParams.parse(req.params);
-    const { nickname } = joinBody.parse(req.body ?? {});
-
-    const existing = await optionalGuest(participants, req.cookies?.[GUEST_COOKIE]);
-    if (existing && existing.entryCode === entryCode) {
-      res.json({ ...toGuestDto(existing), rejoined: true });
-      return;
-    }
-
-    const { token, guest } = await participants.join(entryCode, nickname || null);
+  /** 내 번호 고르기 → 이 기기에 손님 쿠키 발급 (기기에 이전 손님 쿠키가 있으면 덮어씀) */
+  router.post("/events/:id/claim", async (req, res) => {
+    const { id } = eventParams.parse(req.params);
+    const { number } = claimBody.parse(req.body);
+    const { token, guest } = await participants.claim(id, number);
     res.cookie(GUEST_COOKIE, token, guestCookieOptions(config));
-    res.status(201).json({ ...toGuestDto(guest), rejoined: false });
+    res.status(201).json(toGuestDto(guest));
+  });
+
+  /** 다음 손님에게 넘기기: 이 기기의 쿠키만 지운다 (번호는 계속 "선택됨") */
+  router.post("/guest/leave", (_req, res) => {
+    const { maxAge: _ignored, ...options } = guestCookieOptions(config);
+    res.clearCookie(GUEST_COOKIE, options);
+    res.json({ ok: true });
   });
 
   return router;
 }
 
-/** /api/guest — 입장한 손님 전용 */
+/** /api/guest — 번호를 고른 손님 전용 */
 export function guestRouter(participants: ParticipantService, ballots: BallotService): Router {
   const router = Router();
   router.use(requireGuest(participants));
 
-  /** 투표 화면 초기 데이터: 설정된 순위 수, 고를 수 있는 번호, 내 투표 */
+  /** 투표 화면 데이터: 설정된 순위 수, 고를 수 있는 번호, 내 투표 */
   router.get("/me", async (_req, res) => {
     const guest = getGuest(res);
-    const [candidates, ballot] = await Promise.all([
-      participants.candidateNumbers(guest),
-      ballots.getMine(guest),
-    ]);
+    const [candidates, ballot] = await Promise.all([participants.candidateNumbers(guest), ballots.getMine(guest)]);
     res.json({ ...toGuestDto(guest), candidates, ballot });
   });
 

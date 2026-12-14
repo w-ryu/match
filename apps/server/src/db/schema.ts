@@ -15,7 +15,6 @@ type Jsonb = ColumnType<unknown, unknown, unknown>;
 export interface EventsTable {
   id: Generated<number>;
   name: string;
-  entry_code: string;
   status: Generated<EventStatus>;
   max_participants: number;
   max_selection_rank: number;
@@ -30,7 +29,11 @@ export interface ParticipantsTable {
   number: number;
   nickname: string | null;
   is_active: Generated<boolean>;
-  token_hash: string;
+  /** 손님 기기의 토큰 해시. 번호를 아직 아무도 고르지 않았으면 null */
+  token_hash: string | null;
+  /** 손님이 번호를 고른 시각. 관리자가 해제하면 null */
+  claimed_at: Date | null;
+  /** 관리자가 번호를 등록한 시각 */
   joined_at: CreatedAt;
 }
 

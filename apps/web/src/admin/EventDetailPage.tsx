@@ -12,8 +12,8 @@ import { VotesPanel } from "./panels/VotesPanel";
 import { StatusBadge } from "./StatusBadge";
 
 const TABS = [
+  { key: "participants", label: "번호" },
   { key: "settings", label: "설정" },
-  { key: "participants", label: "참여자" },
   { key: "votes", label: "투표 현황" },
   { key: "audit", label: "이력" },
 ] as const;
@@ -22,7 +22,7 @@ type TabKey = (typeof TABS)[number]["key"];
 export function EventDetailPage() {
   const id = Number(useParams().id);
   const event = useEvent(id);
-  const [tab, setTab] = useState<TabKey>("settings");
+  const [tab, setTab] = useState<TabKey>("participants");
 
   if (event.isPending) return <Spinner />;
   if (event.isError) return <ErrorText>{errorMessage(event.error)}</ErrorText>;
@@ -59,21 +59,21 @@ export function EventDetailPage() {
 
 /** 상태별 다음 단계 버튼 */
 const NEXT_ACTION: Partial<Record<EventDto["status"], { action: TransitionAction; label: string }>> = {
-  DRAFT: { action: "open", label: "입장 시작" },
+  DRAFT: { action: "open", label: "대기 화면 열기" },
   OPEN: { action: "voting/start", label: "투표 시작" },
 };
 
 function EventHeader({ event, onStarted }: { event: EventDto; onStarted: () => void }) {
   const transition = useTransition(event.id);
   const [copied, setCopied] = useState(false);
-  const joinUrl = `${window.location.origin}/e/${event.entryCode}`;
+  const guestUrl = window.location.origin;
   const next = NEXT_ACTION[event.status];
 
   const run = () => {
     if (!next) return;
     if (next.action === "voting/start") {
       const ok = window.confirm(
-        `투표를 시작할까요?\n\n활성 참여자 ${event.activeCount}명 · 최대 ${event.maxSelectionRank}순위\n시작하면 설정을 바꿀 수 없어요.`,
+        `투표를 시작할까요?\n\n활성 번호 ${event.activeCount}개 · 최대 ${event.maxSelectionRank}순위\n시작하면 설정을 바꿀 수 없어요.`,
       );
       if (!ok) return;
     }
@@ -81,7 +81,7 @@ function EventHeader({ event, onStarted }: { event: EventDto; onStarted: () => v
   };
 
   const copy = async () => {
-    await navigator.clipboard.writeText(joinUrl);
+    await navigator.clipboard.writeText(guestUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
@@ -95,7 +95,8 @@ function EventHeader({ event, onStarted }: { event: EventDto; onStarted: () => v
             <StatusBadge status={event.status} />
           </div>
           <p className="text-sm text-fg-muted">
-            활성 <span className="text-fg">{event.activeCount}</span> / 입장 {event.joinedCount} / 정원 {event.maxParticipants}명 · 최대{" "}
+            등록 <span className="text-fg">{event.registeredCount}</span> · 활성 <span className="text-fg">{event.activeCount}</span> · 손님 선택{" "}
+            <span className="text-fg">{event.claimedCount}</span> / 정원 {event.maxParticipants}명 · 최대{" "}
             <span className="text-fg">{event.maxSelectionRank}</span>순위
           </p>
         </div>
@@ -115,11 +116,11 @@ function EventHeader({ event, onStarted }: { event: EventDto; onStarted: () => v
       </div>
 
       <div className="flex flex-wrap items-center gap-3 rounded-xl bg-ink-900/70 px-4 py-3 text-sm">
-        <span className="text-fg-muted">입장 코드</span>
-        <span className="font-mono text-lg tracking-widest text-gold-300">{event.entryCode}</span>
-        <span className="hidden min-w-0 flex-1 truncate text-fg-muted sm:block">{joinUrl}</span>
+        <span className="text-fg-muted">손님 화면</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-gold-300">{guestUrl}</span>
+        <span className="hidden text-xs text-fg-muted md:inline">공용 폰·태블릿에서 열어 두세요</span>
         <Button variant="secondary" className="min-h-9 px-4" onClick={copy}>
-          {copied ? "복사됨" : "입장 링크 복사"}
+          {copied ? "복사됨" : "주소 복사"}
         </Button>
       </div>
 

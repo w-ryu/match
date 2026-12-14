@@ -85,6 +85,29 @@ export function useTransition(id: number) {
   );
 }
 
+export function useRegisterNumbers(id: number) {
+  return useAdminMutation((numbers: number[]) =>
+    api<{ added: number[]; skipped: number[] }>(`/admin/events/${id}/participants`, {
+      ...admin,
+      method: "POST",
+      body: { numbers },
+    }),
+  );
+}
+
+export function useRemoveParticipant(id: number) {
+  return useAdminMutation((participantId: number) =>
+    api(`/admin/events/${id}/participants/${participantId}`, { ...admin, method: "DELETE" }),
+  );
+}
+
+/** 번호 해제: 그 번호를 다시 고를 수 있게 (이전 투표는 유지) */
+export function useReleaseParticipant(id: number) {
+  return useAdminMutation((participantId: number) =>
+    api(`/admin/events/${id}/participants/${participantId}/release`, { ...admin, method: "POST" }),
+  );
+}
+
 export function useToggleParticipant(id: number) {
   return useAdminMutation(({ participantId, isActive }: { participantId: number; isActive: boolean }) =>
     api(`/admin/events/${id}/participants/${participantId}`, { ...admin, method: "PATCH", body: { isActive } }),

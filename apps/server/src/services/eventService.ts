@@ -18,10 +18,14 @@ export type { EventRow };
 type Db = Kysely<Database> | Transaction<Database>;
 
 export interface EventCounts {
-  /** 입장한 전체 인원 */
-  joinedCount: number;
-  /** 활성 인원 (투표 시작 검증 기준) */
+  /** 관리자가 등록한 번호 수 */
+  registeredCount: number;
+  /** 활성 번호 수 (투표 시작 검증 기준) */
   activeCount: number;
+  /** 손님이 기기에서 고른 번호 수 */
+  claimedCount: number;
+  /** 등록된 가장 큰 번호 (정원 변경 검증용) */
+  highestNumber: number;
 }
 
 export interface EventDetail {
@@ -40,20 +44,11 @@ export interface SettingsPatch {
   maxSelectionRank?: number | undefined;
 }
 
-/** 헷갈리는 글자(0/O, 1/I)를 뺀 32자. 256 % 32 === 0 이라 치우침 없음 */
-const ENTRY_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-
-export function generateEntryCode(length = 6): string {
-  return [...randomBytes(length)]
-    .map((byte) => ENTRY_CODE_ALPHABET[byte % ENTRY_CODE_ALPHABET.length])
-    .join("");
-}
-
 function settingsSnapshot(e: EventRow) {
   return { maxParticipants: e.max_participants, maxSelectionRank: e.max_selection_rank };
 }
 
-const EMPTY_COUNTS: EventCounts = { joinedCount: 0, activeCount: 0 };
+export const EMPTY_COUNTS: EventCounts = { registeredCount: 0, activeCount: 0, claimedCount: 0, highestNumber: 0 };
 
 /**
  * 이벤트 생성 / 설정 변경 / 상태 전이.
@@ -72,7 +67,7 @@ export class EventService {
 
   async list(): Promise<EventDetail[]> {
     const events = await this.db.selectFrom("events").selectAll().orderBy("id", "desc").execute();
-    const counts = await this.countsByEvent(
+    const counts = await countsByEvent(
       this.db,
       events.map((e) => e.id),
     );
@@ -82,7 +77,7 @@ export class EventService {
   async get(id: number): Promise<EventDetail> {
     const event = await this.db.selectFrom("events").selectAll().where("id", "=", id).executeTakeFirst();
     if (!event) throw AppError.notFound("EVENT_NOT_FOUND");
-    return { event, counts: await this.counts(this.db, id) };
+    return { event, counts: await eventCounts(this.db, id) };
   }
 
   async auditLogs(id: number) {
@@ -102,62 +97,53 @@ export class EventService {
     // 순위를 안 주면 기본 3, 정원이 4명 미만이면 가능한 최대값
     const maxSelectionRank = input.maxSelectionRank ?? defaultMaxSelectionRank(maxParticipants);
 
-    const errors = validateSettings({ maxParticipants, maxSelectionRank, joinedCount: 0 });
+    const errors = validateSettings({ maxParticipants, maxSelectionRank, highestRegisteredNumber: 0 });
     if (errors.length > 0) throw new AppError(422, "INVALID_SETTINGS", { errors });
 
-    // 입장 코드가 우연히 겹치면(유니크 위반) 새 코드로 다시 시도
-    for (let attempt = 1; ; attempt++) {
-      try {
-        const event = await this.db.transaction().execute(async (trx) => {
-          const row = await trx
-            .insertInto("events")
-            .values({
-              name: input.name,
-              entry_code: generateEntryCode(),
-              max_participants: maxParticipants,
-              max_selection_rank: maxSelectionRank,
-              random_seed: randomBytes(16).toString("hex"),
-            })
-            .returningAll()
-            .executeTakeFirstOrThrow();
+    const event = await this.db.transaction().execute(async (trx) => {
+      const row = await trx
+        .insertInto("events")
+        .values({
+          name: input.name,
+          max_participants: maxParticipants,
+          max_selection_rank: maxSelectionRank,
+          random_seed: randomBytes(16).toString("hex"),
+        })
+        .returningAll()
+        .executeTakeFirstOrThrow();
 
-          await writeAudit(trx, {
-            eventId: row.id,
-            action: "EVENT_CREATED",
-            actor: this.actor,
-            before: null,
-            after: { name: row.name, ...settingsSnapshot(row) },
-          });
-          return row;
-        });
-        return { event, counts: EMPTY_COUNTS };
-      } catch (err) {
-        if ((err as { code?: string }).code === "23505" && attempt < 5) continue;
-        throw err;
-      }
-    }
+      await writeAudit(trx, {
+        eventId: row.id,
+        action: "EVENT_CREATED",
+        actor: this.actor,
+        before: null,
+        after: { name: row.name, ...settingsSnapshot(row) },
+      });
+      return row;
+    });
+    return { event, counts: EMPTY_COUNTS };
   }
 
   // ── 설정 변경 ───────────────────────────────────────────
 
   async updateSettings(id: number, patch: SettingsPatch): Promise<EventDetail> {
     return this.db.transaction().execute(async (trx) => {
-      const event = await this.lockEvent(trx, id);
+      const event = await lockEvent(trx, id, "update");
 
       if (!isSettingsEditable(event.status)) {
         throw new AppError(409, "SETTINGS_LOCKED", { status: event.status });
       }
 
-      const counts = await this.counts(trx, id);
+      const counts = await eventCounts(trx, id);
       const next = {
         maxParticipants: patch.maxParticipants ?? event.max_participants,
         maxSelectionRank: patch.maxSelectionRank ?? event.max_selection_rank,
       };
 
       // 자동 보정하지 않는다: 정원을 줄여서 순위가 범위를 넘으면 거부
-      const errors = validateSettings({ ...next, joinedCount: counts.joinedCount });
+      const errors = validateSettings({ ...next, highestRegisteredNumber: counts.highestNumber });
       if (errors.length > 0) {
-        throw new AppError(422, "INVALID_SETTINGS", { errors, joinedCount: counts.joinedCount });
+        throw new AppError(422, "INVALID_SETTINGS", { errors, highestRegisteredNumber: counts.highestNumber });
       }
 
       const unchanged =
@@ -189,12 +175,12 @@ export class EventService {
 
   // ── 상태 전이 ───────────────────────────────────────────
 
-  /** DRAFT → OPEN (참여자 입장 시작) */
+  /** DRAFT → OPEN (손님 화면에 "곧 투표가 시작돼요" 표시) */
   open(id: number): Promise<EventDetail> {
     return this.transition(id, "OPEN");
   }
 
-  /** OPEN → VOTING. 실제 활성 인원으로 최대 선택 순위를 다시 검증 */
+  /** OPEN → VOTING. 실제 활성 번호 수로 최대 선택 순위를 다시 검증 */
   startVoting(id: number): Promise<EventDetail> {
     return this.transition(id, "VOTING", (event, counts) => {
       const error = validateStartVoting(event.max_selection_rank, counts.activeCount);
@@ -214,12 +200,12 @@ export class EventService {
     guard?: (event: EventRow, counts: EventCounts) => void,
   ): Promise<EventDetail> {
     return this.db.transaction().execute(async (trx) => {
-      const event = await this.lockEvent(trx, id);
+      const event = await lockEvent(trx, id, "update");
       if (!canTransition(event.status, to)) {
         throw new AppError(409, "INVALID_TRANSITION", { from: event.status, to });
       }
 
-      const counts = await this.counts(trx, id);
+      const counts = await eventCounts(trx, id);
       guard?.(event, counts);
 
       const updated = await trx
@@ -239,29 +225,32 @@ export class EventService {
       return { event: updated, counts };
     });
   }
+}
 
-  // ── 내부 ────────────────────────────────────────────────
+// ── 집계 (다른 서비스에서도 사용) ─────────────────────────
 
-  private lockEvent(trx: Transaction<Database>, id: number): Promise<EventRow> {
-    return lockEvent(trx, id, "update");
-  }
+export async function eventCounts(db: Db, eventId: number): Promise<EventCounts> {
+  return (await countsByEvent(db, [eventId])).get(eventId) ?? EMPTY_COUNTS;
+}
 
-  private async counts(db: Db, eventId: number): Promise<EventCounts> {
-    return (await this.countsByEvent(db, [eventId])).get(eventId) ?? EMPTY_COUNTS;
-  }
-
-  private async countsByEvent(db: Db, eventIds: number[]): Promise<Map<number, EventCounts>> {
-    if (eventIds.length === 0) return new Map();
-    const rows = await db
-      .selectFrom("participants")
-      .select([
-        "event_id",
-        sql<number>`count(*)::int`.as("joined"),
-        sql<number>`(count(*) FILTER (WHERE is_active))::int`.as("active"),
-      ])
-      .where("event_id", "in", eventIds)
-      .groupBy("event_id")
-      .execute();
-    return new Map(rows.map((r) => [r.event_id, { joinedCount: r.joined, activeCount: r.active }]));
-  }
+async function countsByEvent(db: Db, eventIds: number[]): Promise<Map<number, EventCounts>> {
+  if (eventIds.length === 0) return new Map();
+  const rows = await db
+    .selectFrom("participants")
+    .select([
+      "event_id",
+      sql<number>`count(*)::int`.as("registered"),
+      sql<number>`(count(*) FILTER (WHERE is_active))::int`.as("active"),
+      sql<number>`(count(*) FILTER (WHERE token_hash IS NOT NULL))::int`.as("claimed"),
+      sql<number>`max(number)::int`.as("highest"),
+    ])
+    .where("event_id", "in", eventIds)
+    .groupBy("event_id")
+    .execute();
+  return new Map(
+    rows.map((r) => [
+      r.event_id,
+      { registeredCount: r.registered, activeCount: r.active, claimedCount: r.claimed, highestNumber: r.highest },
+    ]),
+  );
 }

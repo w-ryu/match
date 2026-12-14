@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { addParticipants, createEvent, createTestContext, type TestContext } from "./context";
+import { addParticipants, createEvent, createTestContext, registerNumbers, type TestContext } from "./context";
 
 let ctx: TestContext;
 beforeAll(async () => (ctx = await createTestContext()));
@@ -19,7 +19,6 @@ describe("이벤트 생성", () => {
       settingsEditable: true,
       limits: { maxSelectionRankBySettings: 19, maxSelectionRankByActive: 0 },
     });
-    expect(event.entryCode).toMatch(/^[A-HJ-NP-Z2-9]{6}$/);
   });
 
   it.each([
@@ -70,11 +69,12 @@ describe("설정 변경", () => {
     expect(after.body.event).toMatchObject({ maxParticipants: 10, maxSelectionRank: 7 });
   });
 
-  it("입장한 인원보다 정원을 낮출 수 없다", async () => {
+  it("등록된 가장 큰 번호보다 정원을 낮출 수 없다", async () => {
     const event = await createEvent(ctx);
-    await addParticipants(ctx.db, event.id, 8);
+    await registerNumbers(ctx, event.id, [1, 2, 8]);
     const res = await settings(event.id, { maxParticipants: 6 }).expect(422);
-    expect(res.body.error.details).toMatchObject({ errors: ["MAX_PARTICIPANTS_BELOW_JOINED"], joinedCount: 8 });
+    expect(res.body.error.details).toMatchObject({ errors: ["MAX_PARTICIPANTS_BELOW_REGISTERED"], highestRegisteredNumber: 8 });
+    await settings(event.id, { maxParticipants: 8 }).expect(200);
   });
 
   it("빈 요청·알 수 없는 필드는 400", async () => {

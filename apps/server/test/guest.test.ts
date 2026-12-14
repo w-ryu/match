@@ -1,77 +1,140 @@
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createEvent, createTestContext, joinGuests, setupEvent, type TestContext } from "./context";
+import {
+  claim,
+  createEvent,
+  createTestContext,
+  participantId,
+  registerNumbers,
+  setupEvent,
+  type TestContext,
+} from "./context";
 
 let ctx: TestContext;
 beforeAll(async () => (ctx = await createTestContext()));
 afterAll(() => ctx.close());
 
-const vote = (agent: request.Agent, targetNumbers: number[]) =>
-  agent.put("/api/guest/ballot").send({ targetNumbers });
+const vote = (agent: request.Agent, targetNumbers: number[]) => agent.put("/api/guest/ballot").send({ targetNumbers });
+const open = (id: number) => ctx.admin.post(`/api/admin/events/${id}/open`).expect(200);
+const start = (id: number) => ctx.admin.post(`/api/admin/events/${id}/voting/start`).expect(200);
+const board = async () => (await request(ctx.app).get("/api/current").expect(200)).body;
 
-describe("입장", () => {
-  it("없는 입장 코드 → 404", async () => {
-    await request(ctx.app).get("/api/events/NOPE99").expect(404);
-    await request(ctx.app).post("/api/events/NOPE99/join").send({}).expect(404);
+describe("관리자: 번호 등록·삭제", () => {
+  it("여러 번호를 한 번에 등록, 이미 있는 번호는 건너뜀", async () => {
+    const event = await createEvent(ctx, { maxParticipants: 10 });
+    const first = await registerNumbers(ctx, event.id, [3, 1, 2]);
+    expect(first.body).toEqual({ added: [1, 2, 3], skipped: [] });
+    const second = await registerNumbers(ctx, event.id, [2, 4]);
+    expect(second.body).toEqual({ added: [4], skipped: [2] });
   });
 
-  it("준비(DRAFT) 상태에서는 입장 불가", async () => {
-    const event = await createEvent(ctx);
-    const res = await request(ctx.app).post(`/api/events/${event.entryCode}/join`).send({}).expect(409);
-    expect(res.body.error).toEqual({ code: "ENTRY_CLOSED", details: { status: "DRAFT" } });
+  it("1 ~ 정원 밖의 번호는 등록 불가", async () => {
+    const event = await createEvent(ctx, { maxParticipants: 10 });
+    const res = await ctx.admin.post(`/api/admin/events/${event.id}/participants`).send({ numbers: [0, 5, 11] }).expect(422);
+    expect(res.body.error).toEqual({ code: "INVALID_NUMBER", details: { numbers: [0, 11], maxParticipants: 10 } });
   });
 
-  it("입장하면 1번부터 차례로 번호를 받고 손님 쿠키가 발급된다", async () => {
-    const event = await createEvent(ctx);
-    await ctx.admin.post(`/api/admin/events/${event.id}/open`).expect(200);
+  it("투표 중에도 늦게 온 손님 번호를 추가할 수 있다", async () => {
+    const { eventId } = await setupEvent(ctx, { people: 3, maxSelectionRank: 2 });
+    await registerNumbers(ctx, eventId, [4]);
+    await claim(ctx, eventId, 4);
+  });
 
-    const first = request.agent(ctx.app);
-    const res = await first.post(`/api/events/${event.entryCode}/join`).send({ nickname: "  하늘 " }).expect(201);
-    expect(res.body).toMatchObject({
-      me: { number: 1, nickname: "하늘", isActive: true },
-      event: { status: "OPEN", maxSelectionRank: 3 },
-      rejoined: false,
+  it("삭제는 투표 시작 전에만", async () => {
+    const event = await createEvent(ctx, { maxSelectionRank: 1 });
+    await registerNumbers(ctx, event.id, [1, 2, 3]);
+    await ctx.admin.delete(`/api/admin/events/${event.id}/participants/${await participantId(ctx, event.id, 3)}`).expect(200);
+    await open(event.id);
+    await start(event.id);
+    const res = await ctx.admin
+      .delete(`/api/admin/events/${event.id}/participants/${await participantId(ctx, event.id, 1)}`)
+      .expect(409);
+    expect(res.body.error.code).toBe("REMOVE_NOT_ALLOWED");
+  });
+
+  it("기기가 고른 번호는 삭제 불가", async () => {
+    const event = await createEvent(ctx);
+    await registerNumbers(ctx, event.id, [1, 2]);
+    const pid = await participantId(ctx, event.id, 1);
+    await ctx.db.updateTable("participants").set({ token_hash: "x" }).where("id", "=", pid).execute();
+    const res = await ctx.admin.delete(`/api/admin/events/${event.id}/participants/${pid}`).expect(409);
+    expect(res.body.error.code).toBe("PARTICIPANT_CLAIMED");
+  });
+});
+
+describe("손님 첫 화면 (번호판)", () => {
+  it("준비(DRAFT) 이벤트는 보이지 않고, 가장 최근에 연 이벤트가 보인다", async () => {
+    const older = await createEvent(ctx, { name: "어제" });
+    await open(older.id);
+    const newer = await createEvent(ctx, { name: "오늘" });
+    expect((await board()).event.name).toBe("어제"); // 오늘 이벤트는 아직 준비 중
+    await open(newer.id);
+    expect((await board()).event.name).toBe("오늘");
+  });
+
+  it("관리자가 등록한 활성 번호만, 선택 여부와 함께 보여 준다", async () => {
+    const event = await createEvent(ctx, { name: "번호판", maxSelectionRank: 2 });
+    await registerNumbers(ctx, event.id, [1, 2, 3, 5]);
+    await ctx.admin
+      .patch(`/api/admin/events/${event.id}/participants/${await participantId(ctx, event.id, 3)}`)
+      .send({ isActive: false })
+      .expect(200);
+    await open(event.id);
+    await start(event.id);
+    await claim(ctx, event.id, 2);
+
+    expect(await board()).toEqual({
+      event: { id: event.id, name: "번호판", status: "VOTING", maxSelectionRank: 2 },
+      numbers: [
+        { number: 1, claimed: false },
+        { number: 2, claimed: true },
+        { number: 5, claimed: false },
+      ],
     });
+  });
+});
+
+describe("번호 고르기 (claim)", () => {
+  it("투표 시작 전에는 고를 수 없다", async () => {
+    const event = await createEvent(ctx);
+    await registerNumbers(ctx, event.id, [1, 2]);
+    await open(event.id);
+    const res = await request(ctx.app).post(`/api/events/${event.id}/claim`).send({ number: 1 }).expect(409);
+    expect(res.body.error).toEqual({ code: "CLAIM_CLOSED", details: { status: "OPEN" } });
+  });
+
+  it("고르면 손님 쿠키가 발급되고 투표 화면 데이터를 받는다", async () => {
+    const event = await createEvent(ctx, { maxSelectionRank: 2 });
+    await registerNumbers(ctx, event.id, [1, 2, 3]);
+    await open(event.id);
+    await start(event.id);
+
+    const device = request.agent(ctx.app);
+    const res = await device.post(`/api/events/${event.id}/claim`).send({ number: 2 }).expect(201);
+    expect(res.body.me).toEqual({ number: 2, nickname: null, isActive: true });
     expect(String(res.headers["set-cookie"])).toMatch(/match_guest=.+HttpOnly/i);
 
-    const [second] = await joinGuests(ctx, event.entryCode as string, 1);
-    expect(second!.number).toBe(2);
+    const me = await device.get("/api/guest/me").expect(200);
+    expect(me.body).toMatchObject({ event: { maxSelectionRank: 2 }, candidates: [1, 3], ballot: { targetNumbers: [] } });
   });
 
-  it("같은 브라우저가 다시 입장하면 번호가 늘지 않는다", async () => {
-    const event = await createEvent(ctx);
-    await ctx.admin.post(`/api/admin/events/${event.id}/open`).expect(200);
-    const [guest] = await joinGuests(ctx, event.entryCode as string, 1);
-    const again = await guest!.agent.post(`/api/events/${event.entryCode}/join`).send({}).expect(200);
-    expect(again.body).toMatchObject({ me: { number: guest!.number }, rejoined: true });
-    const list = await ctx.admin.get(`/api/admin/events/${event.id}/participants`);
-    expect(list.body.participants).toHaveLength(1);
+  it("이미 선택된 번호·없는 번호·비활성 번호는 고를 수 없다", async () => {
+    const { eventId } = await setupEvent(ctx, { people: 3, maxSelectionRank: 2 });
+    const taken = await request(ctx.app).post(`/api/events/${eventId}/claim`).send({ number: 1 }).expect(409);
+    expect(taken.body.error.code).toBe("NUMBER_TAKEN");
+    const missing = await request(ctx.app).post(`/api/events/${eventId}/claim`).send({ number: 9 }).expect(404);
+    expect(missing.body.error.code).toBe("NUMBER_NOT_AVAILABLE");
   });
 
-  it("입장 코드는 소문자로 입력해도 된다", async () => {
-    const event = await createEvent(ctx);
-    await ctx.admin.post(`/api/admin/events/${event.id}/open`).expect(200);
-    await request(ctx.app).post(`/api/events/${String(event.entryCode).toLowerCase()}/join`).send({}).expect(201);
-  });
-
-  it("정원이 차면 EVENT_FULL", async () => {
-    const event = await createEvent(ctx, { maxParticipants: 2 });
-    await ctx.admin.post(`/api/admin/events/${event.id}/open`).expect(200);
-    await joinGuests(ctx, event.entryCode as string, 2);
-    const res = await request(ctx.app).post(`/api/events/${event.entryCode}/join`).send({}).expect(409);
-    expect(res.body.error.code).toBe("EVENT_FULL");
-    const info = await request(ctx.app).get(`/api/events/${event.entryCode}`).expect(200);
-    expect(info.body.event).toEqual({ name: "테스트 이벤트", status: "OPEN", joinable: false });
-  });
-
-  it("동시에 10명이 입장해도 번호가 겹치지 않는다", async () => {
-    const event = await createEvent(ctx);
-    await ctx.admin.post(`/api/admin/events/${event.id}/open`).expect(200);
+  it("두 기기에서 같은 번호를 동시에 눌러도 한 쪽만 성공", async () => {
+    const event = await createEvent(ctx, { maxSelectionRank: 1 });
+    await registerNumbers(ctx, event.id, [1, 2]);
+    await open(event.id);
+    await start(event.id);
     const results = await Promise.all(
-      Array.from({ length: 10 }, () => request(ctx.app).post(`/api/events/${event.entryCode}/join`).send({})),
+      Array.from({ length: 5 }, () => request(ctx.app).post(`/api/events/${event.id}/claim`).send({ number: 1 })),
     );
-    const numbers = results.map((r) => r.body.me.number).sort((a, b) => a - b);
-    expect(numbers).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409, 409, 409]);
   });
 
   it("손님 쿠키 없이 손님 API → 401", async () => {
@@ -80,41 +143,56 @@ describe("입장", () => {
   });
 });
 
-describe("투표 화면 데이터", () => {
-  it("설정된 순위 수와, 자신·비활성 참여자를 뺀 선택 가능 번호를 준다", async () => {
-    const { eventId, guests } = await setupEvent(ctx, { people: 5, maxSelectionRank: 3, startVoting: false });
-    const list = await ctx.admin.get(`/api/admin/events/${eventId}/participants`);
-    const fourth = list.body.participants.find((p: { number: number }) => p.number === 4);
-    await ctx.admin.patch(`/api/admin/events/${eventId}/participants/${fourth.id}`).send({ isActive: false }).expect(200);
+describe("공용 기기: 다음 손님에게 넘기기·관리자 해제", () => {
+  it("넘기면 기기의 쿠키만 지워지고 번호는 계속 선택된 상태", async () => {
+    const { eventId, guests } = await setupEvent(ctx, { people: 3, maxSelectionRank: 2 });
+    const device = guests[0]!.agent;
+    await vote(device, [2]).expect(200);
+    await device.post("/api/guest/leave").expect(200);
+    await device.get("/api/guest/me").expect(401);
+    const res = await request(ctx.app).post(`/api/events/${eventId}/claim`).send({ number: 1 }).expect(409);
+    expect(res.body.error.code).toBe("NUMBER_TAKEN");
+  });
 
-    const res = await guests[0]!.agent.get("/api/guest/me").expect(200);
-    expect(res.body).toMatchObject({
-      event: { maxSelectionRank: 3 },
-      me: { number: 1 },
-      candidates: [2, 3, 5],
-      ballot: { targetNumbers: [], submittedAt: null },
-    });
+  it("같은 기기에서 다음 손님이 다른 번호를 고를 수 있다", async () => {
+    const event = await createEvent(ctx);
+    await registerNumbers(ctx, event.id, [1, 2, 3, 4]);
+    await open(event.id);
+    await start(event.id);
+    const tablet = request.agent(ctx.app);
+    await tablet.post(`/api/events/${event.id}/claim`).send({ number: 1 }).expect(201);
+    await vote(tablet, [3]).expect(200);
+    await tablet.post("/api/guest/leave").expect(200);
+    await tablet.post(`/api/events/${event.id}/claim`).send({ number: 2 }).expect(201);
+    const me = await tablet.get("/api/guest/me").expect(200);
+    expect(me.body.me.number).toBe(2);
+    expect(me.body.ballot.targetNumbers).toEqual([]); // 앞 손님 선택이 보이지 않음
+  });
+
+  it("관리자가 해제하면 다시 고를 수 있고, 이전 투표는 유지된다", async () => {
+    const { eventId, guests } = await setupEvent(ctx, { people: 4, maxSelectionRank: 3 });
+    await vote(guests[0]!.agent, [3, 2]).expect(200);
+
+    await ctx.admin.post(`/api/admin/events/${eventId}/participants/${await participantId(ctx, eventId, 1)}/release`).expect(200);
+    await guests[0]!.agent.get("/api/guest/me").expect(401); // 예전 기기의 쿠키는 무효
+
+    const again = await claim(ctx, eventId, 1);
+    const me = await again.get("/api/guest/me").expect(200);
+    expect(me.body.ballot.targetNumbers).toEqual([3, 2]);
+
+    const logs = await ctx.admin.get(`/api/admin/events/${eventId}/audit-logs`);
+    expect(logs.body.logs.some((l: { action: string }) => l.action === "PARTICIPANT_RELEASED")).toBe(true);
   });
 });
 
 describe("투표 제출", () => {
-  it("투표 시작 전에는 제출 불가", async () => {
-    const { guests } = await setupEvent(ctx, { people: 4, maxSelectionRank: 3, startVoting: false });
-    const res = await vote(guests[0]!.agent, [2]).expect(409);
-    expect(res.body.error.code).toBe("VOTING_NOT_OPEN");
-  });
-
   it("1명부터 최대 순위까지 제출, 다시 제출하면 덮어쓴다", async () => {
     const { eventId, guests } = await setupEvent(ctx, { people: 5, maxSelectionRank: 3 });
     const me = guests[0]!.agent;
-
     await vote(me, [3, 5, 2]).expect(200);
     expect((await me.get("/api/guest/ballot")).body.ballot.targetNumbers).toEqual([3, 5, 2]);
-
-    // 선택 취소·순위 변경 후 재제출
     const res = await vote(me, [5]).expect(200);
     expect(res.body.ballot.targetNumbers).toEqual([5]);
-
     const rows = await ctx.db.selectFrom("votes").select("rank").where("event_id", "=", eventId).execute();
     expect(rows).toEqual([{ rank: 1 }]);
   });
@@ -131,34 +209,27 @@ describe("투표 제출", () => {
     expect(res.body.error).toEqual({ code, details: { maxSelectionRank: 3 } });
   });
 
-  it("비활성 참여자는 선택할 수 없다", async () => {
+  it("비활성 번호는 선택할 수 없고, 비활성 본인은 투표할 수 없다", async () => {
     const { eventId, guests } = await setupEvent(ctx, { people: 5, maxSelectionRank: 3 });
-    const list = await ctx.admin.get(`/api/admin/events/${eventId}/participants`);
-    const second = list.body.participants.find((p: { number: number }) => p.number === 2);
-    await ctx.admin.patch(`/api/admin/events/${eventId}/participants/${second.id}`).send({ isActive: false }).expect(200);
-
-    const res = await vote(guests[0]!.agent, [2]).expect(422);
-    expect(res.body.error.code).toBe("INACTIVE_TARGET");
-    // 비활성 본인은 투표 불가
-    const own = await vote(guests[1]!.agent, [1]).expect(403);
-    expect(own.body.error.code).toBe("VOTER_INACTIVE");
+    await ctx.admin
+      .patch(`/api/admin/events/${eventId}/participants/${await participantId(ctx, eventId, 2)}`)
+      .send({ isActive: false })
+      .expect(200);
+    expect((await vote(guests[0]!.agent, [2]).expect(422)).body.error.code).toBe("INACTIVE_TARGET");
+    expect((await vote(guests[1]!.agent, [1]).expect(403)).body.error.code).toBe("VOTER_INACTIVE");
   });
 
-  it("다른 이벤트 참여자 번호는 그 이벤트 기준으로 해석된다", async () => {
-    const a = await setupEvent(ctx, { people: 3, maxSelectionRank: 2 });
-    await setupEvent(ctx, { people: 6, maxSelectionRank: 2 });
-    // a 이벤트에는 5번이 없다
-    const res = await vote(a.guests[0]!.agent, [5]).expect(422);
-    expect(res.body.error.code).toBe("INACTIVE_TARGET");
+  it("투표 중이 아니면 제출 불가", async () => {
+    const { eventId, guests } = await setupEvent(ctx, { people: 3, maxSelectionRank: 2 });
+    await ctx.db.updateTable("events").set({ status: "CLOSED" }).where("id", "=", eventId).execute(); // 마감 API는 4단계
+    expect((await vote(guests[0]!.agent, [2]).expect(409)).body.error.code).toBe("VOTING_NOT_OPEN");
   });
 
   it.each([1, 2, 3, 5, 7, 19])("최대 선택 순위 %i: 꽉 채워 제출 가능, 하나 더는 불가", async (maxRank) => {
     const { guests } = await setupEvent(ctx, { people: maxRank + 1, maxSelectionRank: maxRank });
-    const others = guests.slice(1).map((g) => g.number); // maxRank명
-    const me = guests[0]!.agent;
-    await vote(me, others).expect(200);
-    const res = await vote(me, [...others, 1]).expect(422);
-    expect(res.body.error.code).toBe("RANK_EXCEEDS_MAX");
+    const others = guests.slice(1).map((g) => g.number);
+    await vote(guests[0]!.agent, others).expect(200);
+    expect((await vote(guests[0]!.agent, [...others, 1]).expect(422)).body.error.code).toBe("RANK_EXCEEDS_MAX");
   });
 });
 
@@ -171,54 +242,43 @@ describe("관리자: 참여자·투표 현황", () => {
     const res = await ctx.admin.get(`/api/admin/events/${eventId}/votes`).expect(200);
     expect(res.body.maxSelectionRank).toBe(5);
     expect(res.body.summary).toEqual({ activeCount: 7, submittedCount: 2 });
-    expect(res.body.rows.slice(0, 3).map((r: { number: number; ranks: unknown; status: string }) => [r.number, r.ranks, r.status])).toEqual([
+    expect(
+      res.body.rows.slice(0, 3).map((r: { number: number; ranks: unknown; status: string }) => [r.number, r.ranks, r.status]),
+    ).toEqual([
       [1, [3, 2, null, null, null], "SUBMITTED"],
       [2, [1, 3, 4, 5, 6], "SUBMITTED"],
       [3, [null, null, null, null, null], "NOT_SUBMITTED"],
     ]);
   });
 
-  it("최대 2순위면 컬럼 2개", async () => {
-    const { eventId } = await setupEvent(ctx, { people: 3, maxSelectionRank: 2 });
-    const res = await ctx.admin.get(`/api/admin/events/${eventId}/votes`).expect(200);
-    expect(res.body.rows.every((r: { ranks: unknown[] }) => r.ranks.length === 2)).toBe(true);
+  it("참여자 목록에 등록·선택·제출 시각이 나온다", async () => {
+    const { eventId, guests } = await setupEvent(ctx, { people: 2, maxSelectionRank: 1 });
+    await vote(guests[0]!.agent, [2]).expect(200);
+    const res = await ctx.admin.get(`/api/admin/events/${eventId}/participants`).expect(200);
+    expect(res.body.participants[0]).toMatchObject({ number: 1, isActive: true });
+    expect(res.body.participants[0].claimedAt).not.toBeNull();
+    expect(res.body.participants[0].submittedAt).not.toBeNull();
+    expect(res.body.participants[1].submittedAt).toBeNull();
   });
 
-  it("활성 변경은 이력에 남고, 같은 값이면 기록하지 않는다", async () => {
+  it("마감 이후에는 참여자 변경 불가", async () => {
     const { eventId } = await setupEvent(ctx, { people: 3, maxSelectionRank: 2 });
-    const list = await ctx.admin.get(`/api/admin/events/${eventId}/participants`);
-    const target = list.body.participants[2];
-    const patch = (isActive: boolean) =>
-      ctx.admin.patch(`/api/admin/events/${eventId}/participants/${target.id}`).send({ isActive });
-
-    await patch(false).expect(200);
-    await patch(false).expect(200);
-    const status = await ctx.admin.get(`/api/admin/events/${eventId}/votes`);
-    expect(status.body.rows[2].status).toBe("INACTIVE");
-
-    const logs = await ctx.admin.get(`/api/admin/events/${eventId}/audit-logs`);
-    const toggles = logs.body.logs.filter((l: { action: string }) => l.action === "PARTICIPANT_TOGGLED");
-    expect(toggles).toHaveLength(1);
-    expect(toggles[0]).toMatchObject({ before: { number: 3, isActive: true }, after: { number: 3, isActive: false, status: "VOTING" } });
-  });
-
-  it("마감 이후에는 참여자 활성 변경 불가", async () => {
-    const { eventId } = await setupEvent(ctx, { people: 3, maxSelectionRank: 2 });
-    await ctx.db.updateTable("events").set({ status: "CLOSED" }).where("id", "=", eventId).execute(); // 마감 API는 4단계
-    const list = await ctx.admin.get(`/api/admin/events/${eventId}/participants`);
-    const res = await ctx.admin
-      .patch(`/api/admin/events/${eventId}/participants/${list.body.participants[0].id}`)
-      .send({ isActive: false })
-      .expect(409);
-    expect(res.body.error.code).toBe("PARTICIPANTS_LOCKED");
+    await ctx.db.updateTable("events").set({ status: "CLOSED" }).where("id", "=", eventId).execute();
+    const pid = await participantId(ctx, eventId, 1);
+    for (const req of [
+      ctx.admin.patch(`/api/admin/events/${eventId}/participants/${pid}`).send({ isActive: false }),
+      ctx.admin.post(`/api/admin/events/${eventId}/participants/${pid}/release`),
+      ctx.admin.post(`/api/admin/events/${eventId}/participants`).send({ numbers: [9] }),
+    ]) {
+      expect((await req.expect(409)).body.error.code).toBe("PARTICIPANTS_LOCKED");
+    }
   });
 
   it("다른 이벤트의 참여자 ID로는 변경 불가", async () => {
     const a = await setupEvent(ctx, { people: 2, maxSelectionRank: 1 });
     const b = await setupEvent(ctx, { people: 2, maxSelectionRank: 1 });
-    const bList = await ctx.admin.get(`/api/admin/events/${b.eventId}/participants`);
     const res = await ctx.admin
-      .patch(`/api/admin/events/${a.eventId}/participants/${bList.body.participants[0].id}`)
+      .patch(`/api/admin/events/${a.eventId}/participants/${await participantId(ctx, b.eventId, 1)}`)
       .send({ isActive: false })
       .expect(404);
     expect(res.body.error.code).toBe("PARTICIPANT_NOT_FOUND");

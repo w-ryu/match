@@ -7,7 +7,10 @@ export type AuditAction =
   | "SETTINGS_CHANGED"
   | "STATUS_CHANGED"
   | "VOTING_RESET"
-  | "PARTICIPANT_TOGGLED";
+  | "PARTICIPANT_TOGGLED"
+  | "PARTICIPANTS_REGISTERED"
+  | "PARTICIPANT_REMOVED"
+  | "PARTICIPANT_RELEASED";
 
 export interface AuditEntry {
   eventId: number;

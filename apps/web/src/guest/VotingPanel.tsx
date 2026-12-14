@@ -13,14 +13,15 @@ interface Props {
   maxRank: number;
   /** 고를 수 있는 번호 (활성, 본인 제외) */
   candidates: number[];
+  /** 관리자가 번호를 해제한 뒤 같은 손님이 다시 고른 경우 이전 선택 */
   savedBallot: number[];
+  onSubmitted: () => void;
 }
 
-export function VotingPanel({ myNumber, maxRank, candidates, savedBallot }: Props) {
+export function VotingPanel({ myNumber, maxRank, candidates, savedBallot, onSubmitted }: Props) {
   const queryClient = useQueryClient();
   // 처음 한 번만 서버 값으로 시작. 이후 4초마다 오는 데이터가 손님의 선택을 덮어쓰지 않게 한다.
   const [selected, setSelected] = useState<number[]>(() => savedBallot);
-  const [saved, setSaved] = useState<number[]>(savedBallot);
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -43,10 +44,9 @@ export function VotingPanel({ myNumber, maxRank, candidates, savedBallot }: Prop
 
   const submit = useMutation({
     mutationFn: () => submitBallot(selected),
-    onSuccess: (ballot) => {
-      setSaved(ballot.targetNumbers);
-      flash("제출했어요. 마감 전까지는 수정할 수 있어요.");
-      void queryClient.invalidateQueries({ queryKey: guestKeys.me });
+    onSuccess: () => {
+      queryClient.removeQueries({ queryKey: guestKeys.me });
+      onSubmitted();
     },
   });
 
@@ -57,8 +57,7 @@ export function VotingPanel({ myNumber, maxRank, candidates, savedBallot }: Prop
   };
 
   const allNumbers = useMemo(() => [...candidates, myNumber].sort((a, b) => a - b), [candidates, myNumber]);
-  const dirty = !sameOrder(selected, saved);
-  const hasSaved = saved.length > 0;
+  const isResubmit = savedBallot.length > 0;
 
   return (
     <div className="flex flex-col gap-6">
@@ -148,15 +147,15 @@ export function VotingPanel({ myNumber, maxRank, candidates, savedBallot }: Prop
       <div className="fixed inset-x-0 bottom-0 border-t border-line bg-ink-950/90 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur">
         <div className="mx-auto flex max-w-md flex-col gap-2 md:max-w-4xl">
           <p className="min-h-5 text-center text-sm text-gold-300" aria-live="polite">
-            {notice ?? (submit.isError ? "" : dirty && hasSaved ? "제출하지 않은 변경이 있어요." : "")}
+            {notice ?? (isResubmit && sameOrder(selected, savedBallot) ? "이전에 제출한 선택이에요." : "")}
           </p>
           <ErrorText>{submit.isError && errorMessage(submit.error)}</ErrorText>
           <Button
             className="w-full"
-            disabled={selected.length === 0 || !dirty || submit.isPending}
+            disabled={selected.length === 0 || submit.isPending}
             onClick={() => submit.mutate()}
           >
-            {submit.isPending ? "제출 중…" : !dirty && hasSaved ? "제출 완료" : hasSaved ? "수정해서 제출" : "투표 제출"}
+            {submit.isPending ? "제출 중…" : `${selected.length}명 선택 · 투표 제출`}
           </Button>
         </div>
       </div>

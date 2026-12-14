@@ -2,20 +2,9 @@ import { createBrowserRouter, RouterProvider } from "react-router";
 import { AdminLayout } from "./admin/AdminLayout";
 import { EventDetailPage } from "./admin/EventDetailPage";
 import { EventListPage } from "./admin/EventListPage";
-import { CenteredPage, DiamondDivider, Logo } from "./components/ui";
-import { JoinPage } from "./guest/JoinPage";
+import { CenteredPage, Logo } from "./components/ui";
+import { GuestHome } from "./guest/GuestHome";
 import { VotePage } from "./guest/VotePage";
-
-function Home() {
-  return (
-    <CenteredPage>
-      <Logo size="lg" />
-      <p className="font-script text-4xl text-gold-300">매치로 가까워졌어요</p>
-      <DiamondDivider className="w-48" />
-      <p className="text-sm text-fg-muted">매장에 있는 QR 코드로 입장해 주세요.</p>
-    </CenteredPage>
-  );
-}
 
 function NotFound() {
   return (
@@ -27,9 +16,10 @@ function NotFound() {
 }
 
 const router = createBrowserRouter([
-  { path: "/", element: <Home /> },
-  { path: "/e/:entryCode", element: <JoinPage /> },
+  // 손님 (매장 공용 폰·태블릿)
+  { path: "/", element: <GuestHome /> },
   { path: "/vote", element: <VotePage /> },
+  // 관리자 (열 때마다 PIN 잠금)
   {
     path: "/admin",
     element: <AdminLayout />,

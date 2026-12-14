@@ -17,7 +17,7 @@ describe("defaultMaxSelectionRank", () => {
 });
 
 describe("validateSettings (설정 저장 시점)", () => {
-  const ok = { maxParticipants: 10, maxSelectionRank: 5, joinedCount: 0 };
+  const ok = { maxParticipants: 10, maxSelectionRank: 5, highestRegisteredNumber: 0 };
 
   it("정상 설정", () => {
     expect(validateSettings(ok)).toEqual([]);
@@ -44,9 +44,10 @@ describe("validateSettings (설정 저장 시점)", () => {
       .toContain("INVALID_MAX_PARTICIPANTS");
   });
 
-  it("이미 입장한 인원보다 정원을 낮출 수 없다", () => {
-    expect(validateSettings({ ...ok, maxParticipants: 6, joinedCount: 8 }))
-      .toContain("MAX_PARTICIPANTS_BELOW_JOINED");
+  it("이미 등록된 가장 큰 번호보다 정원을 낮출 수 없다", () => {
+    expect(validateSettings({ ...ok, maxParticipants: 6, highestRegisteredNumber: 8 }))
+      .toContain("MAX_PARTICIPANTS_BELOW_REGISTERED");
+    expect(validateSettings({ ...ok, maxParticipants: 8, highestRegisteredNumber: 8 })).toEqual([]);
   });
 });
 

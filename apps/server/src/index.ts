@@ -1,17 +1,34 @@
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { createApp } from "./app";
 import { loadConfig } from "./config";
 import { createPgDatabase, createPgliteDatabase, type DatabaseHandle } from "./db/connection";
 import { migrate } from "./db/migrate";
 
-// 로컬에서는 .env 파일을 읽는다 (Node 20.12+ 내장 기능, dotenv 불필요)
-if (process.env.NODE_ENV !== "production") {
-  try {
-    process.loadEnvFile();
-  } catch {
-    // .env 가 없으면 무시
+/**
+ * 로컬에서는 apps/server/.env 를 읽는다.
+ * Node 20.12+ 의 process.loadEnvFile 을 쓰고, 그보다 낮은 버전이면 직접 읽는다.
+ * (이미 설정된 환경변수는 덮어쓰지 않음 → Railway 환경변수가 우선)
+ */
+function loadDotEnv(file: string): void {
+  if (!existsSync(file)) {
+    console.warn(`[env] ${file} 없음 — 환경변수만 사용`);
+    return;
   }
+  if (typeof process.loadEnvFile === "function") {
+    process.loadEnvFile(file);
+  } else {
+    for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+      const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
+      if (match && process.env[match[1]!] === undefined) {
+        process.env[match[1]!] = match[2]!.replace(/^(['"])(.*)\1$/, "$2");
+      }
+    }
+  }
+  console.log(`[env] ${file} 읽음`);
 }
+
+if (process.env.NODE_ENV !== "production") loadDotEnv(path.resolve(".env"));
 
 const config = loadConfig(process.env);
 

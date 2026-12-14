@@ -87,6 +87,6 @@ describe("마이그레이션", () => {
     const { TEST_CONFIG } = await import("./context");
     expect(await migrate(ctx.database, TEST_CONFIG.migrationsDir)).toEqual([]);
     const rows = await sql<{ name: string }>`select name from schema_migrations`.execute(ctx.db);
-    expect(rows.rows.map((r) => r.name)).toEqual(["001_init.sql"]);
+    expect(rows.rows.map((r) => r.name)).toEqual(["001_init.sql", "002_number_claim.sql"]);
   });
 });

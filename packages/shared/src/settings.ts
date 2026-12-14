@@ -17,13 +17,16 @@ export function maxAllowedSelectionRank(participantCount: number): number {
 export type SettingsErrorCode =
   | "INVALID_MAX_PARTICIPANTS"
   | "INVALID_MAX_SELECTION_RANK"
-  | "MAX_PARTICIPANTS_BELOW_JOINED";
+  | "MAX_PARTICIPANTS_BELOW_REGISTERED";
 
 export interface SettingsInput {
   maxParticipants: number;
   maxSelectionRank: number;
-  /** 이미 입장한 참여자 수 (생성 시에는 0) */
-  joinedCount: number;
+  /**
+   * 이미 등록된 참여 번호 중 가장 큰 번호 (없으면 0).
+   * 번호는 1~정원 범위라서, 정원을 이보다 작게 줄이면 그 번호가 범위를 벗어난다.
+   */
+  highestRegisteredNumber: number;
 }
 
 /**
@@ -32,7 +35,7 @@ export interface SettingsInput {
  */
 export function validateSettings(input: SettingsInput): SettingsErrorCode[] {
   const errors: SettingsErrorCode[] = [];
-  const { maxParticipants, maxSelectionRank, joinedCount } = input;
+  const { maxParticipants, maxSelectionRank, highestRegisteredNumber } = input;
 
   const participantsValid =
     Number.isInteger(maxParticipants) &&
@@ -41,8 +44,8 @@ export function validateSettings(input: SettingsInput): SettingsErrorCode[] {
 
   if (!participantsValid) {
     errors.push("INVALID_MAX_PARTICIPANTS");
-  } else if (maxParticipants < joinedCount) {
-    errors.push("MAX_PARTICIPANTS_BELOW_JOINED");
+  } else if (maxParticipants < highestRegisteredNumber) {
+    errors.push("MAX_PARTICIPANTS_BELOW_REGISTERED");
   }
 
   // 정원 값이 잘못됐으면 상한을 정할 수 없으므로 절대 상한(19)으로만 본다.
