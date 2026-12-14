@@ -6,7 +6,7 @@ const envSchema = z
     PORT: z.coerce.number().int().positive().default(4000),
     DATABASE_URL: z.string().optional(),
     DATABASE_SSL: z.enum(["true", "false"]).default("false"),
-    ADMIN_PASSWORD: z.string().min(8, "ADMIN_PASSWORD는 8자 이상"),
+    ADMIN_PIN: z.string().regex(/^\d{4}$/, "ADMIN_PIN은 숫자 4자리"),
     SESSION_SECRET: z.string().min(32, "SESSION_SECRET은 32자 이상"),
     MIGRATIONS_DIR: z.string().default("migrations"),
     PGLITE_DIR: z.string().default(".pglite"),
@@ -22,11 +22,12 @@ export interface AppConfig {
   /** 없으면 PGlite 사용 (로컬 개발) */
   databaseUrl: string | null;
   databaseSsl: boolean;
-  adminPassword: string;
+  /** 관리자 화면 잠금 해제 PIN (숫자 4자리) */
+  adminPin: string;
   sessionSecret: string;
   migrationsDir: string;
   pgliteDir: string;
-  /** 운영(HTTPS)에서만 Secure 쿠키 */
+  /** 운영(HTTPS)에서만 Secure 쿠키 (손님 쿠키) */
   secureCookies: boolean;
 }
 
@@ -42,7 +43,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     port: e.PORT,
     databaseUrl: e.DATABASE_URL || null,
     databaseSsl: e.DATABASE_SSL === "true",
-    adminPassword: e.ADMIN_PASSWORD,
+    adminPin: e.ADMIN_PIN,
     sessionSecret: e.SESSION_SECRET,
     migrationsDir: e.MIGRATIONS_DIR,
     pgliteDir: e.PGLITE_DIR,

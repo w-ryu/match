@@ -3,15 +3,18 @@ import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import type { AppConfig } from "../config";
 import { AppError } from "../errors";
+import { LoginThrottle } from "./loginThrottle";
 
 /**
- * 관리자 인증: 환경변수 비밀번호 1개 + 서명된 쿠키.
+ * 관리자 인증: 4자리 PIN + 서명된 토큰(Bearer).
+ *
+ * "관리자 화면을 열 때마다 잠금"을 위해 토큰을 쿠키에 두지 않는다.
+ * 브라우저는 토큰을 메모리(React state)에만 들고 있다가 Authorization 헤더로 보낸다.
+ * → 새로고침·새 탭에서는 토큰이 없으니 다시 PIN을 입력해야 한다.
  *
  * 토큰 = base64url(JSON {role, exp}) + "." + HMAC-SHA256 서명
- * 서버에 세션 저장소가 없어도 위조·만료를 검증할 수 있다.
  */
-export const ADMIN_COOKIE = "match_admin";
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12시간 (하루 영업)
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 function sign(payload: string, secret: string): Buffer {
   return createHmac("sha256", secret).update(payload).digest();
@@ -28,7 +31,6 @@ export function verifyAdminToken(token: string, secret: string, now = Date.now()
 
   const expected = sign(payload, secret);
   const actual = Buffer.from(signature, "base64url");
-  // 길이가 다르면 timingSafeEqual이 예외를 던지므로 먼저 비교
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return false;
 
   try {
@@ -39,17 +41,22 @@ export function verifyAdminToken(token: string, secret: string, now = Date.now()
   }
 }
 
-/** 길이와 관계없이 비교 시간이 같도록 해시끼리 비교 */
-function passwordMatches(input: string, expected: string): boolean {
+/** 비교 시간이 입력과 무관하도록 해시끼리 비교 */
+function pinMatches(input: string, expected: string): boolean {
   const a = createHash("sha256").update(input).digest();
   const b = createHash("sha256").update(expected).digest();
   return timingSafeEqual(a, b);
 }
 
+function bearerToken(header: string | undefined): string | null {
+  const match = /^Bearer\s+(\S+)$/i.exec(header ?? "");
+  return match?.[1] ?? null;
+}
+
 export function requireAdmin(config: AppConfig): RequestHandler {
   return (req, _res, next) => {
-    const token: unknown = req.cookies?.[ADMIN_COOKIE];
-    if (typeof token === "string" && verifyAdminToken(token, config.sessionSecret)) {
+    const token = bearerToken(req.headers.authorization);
+    if (token && verifyAdminToken(token, config.sessionSecret)) {
       next();
       return;
     }
@@ -57,32 +64,33 @@ export function requireAdmin(config: AppConfig): RequestHandler {
   };
 }
 
-const loginBody = z.object({ password: z.string() });
+const unlockBody = z.object({ pin: z.string().regex(/^\d{4}$/, "PIN은 숫자 4자리") });
 
-export function adminAuthRouter(config: AppConfig): Router {
+export function adminAuthRouter(config: AppConfig, throttle = new LoginThrottle()): Router {
   const router = Router();
-  const cookieOptions = {
-    httpOnly: true,
-    sameSite: "lax" as const,
-    secure: config.secureCookies,
-    path: "/api",
-  };
 
-  router.post("/login", (req, res) => {
-    const { password } = loginBody.parse(req.body);
-    if (!passwordMatches(password, config.adminPassword)) {
-      throw new AppError(401, "INVALID_PASSWORD");
+  router.post("/unlock", (req, res) => {
+    const ip = req.ip ?? "unknown";
+
+    const state = throttle.check(ip);
+    if (state.locked) {
+      res.setHeader("Retry-After", String(state.retryAfterSec));
+      throw new AppError(429, "LOGIN_LOCKED", { retryAfterSec: state.retryAfterSec });
     }
-    res.cookie(ADMIN_COOKIE, createAdminToken(config.sessionSecret), {
-      ...cookieOptions,
-      maxAge: SESSION_TTL_MS,
-    });
-    res.json({ ok: true });
-  });
 
-  router.post("/logout", (_req, res) => {
-    res.clearCookie(ADMIN_COOKIE, cookieOptions);
-    res.json({ ok: true });
+    // 형식이 틀린 입력도 실패 횟수에 넣는다 (형식 오류로 시도 횟수를 우회하지 못하게)
+    const parsed = unlockBody.safeParse(req.body);
+    if (!parsed.success || !pinMatches(parsed.data.pin, config.adminPin)) {
+      const after = throttle.recordFailure(ip);
+      if (after.locked) {
+        res.setHeader("Retry-After", String(after.retryAfterSec));
+        throw new AppError(429, "LOGIN_LOCKED", { retryAfterSec: after.retryAfterSec });
+      }
+      throw new AppError(401, "INVALID_PIN", { remainingAttempts: after.remainingAttempts });
+    }
+
+    throttle.recordSuccess(ip);
+    res.json({ token: createAdminToken(config.sessionSecret), expiresInSec: SESSION_TTL_MS / 1000 });
   });
 
   router.get("/me", requireAdmin(config), (_req, res) => {

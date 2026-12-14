@@ -1,0 +1,50 @@
+import { useAuditLogs } from "../../api/admin";
+import type { AuditLogDto, EventStatus } from "../../api/types";
+import { ErrorText, Spinner } from "../../components/ui";
+import { errorMessage } from "../../lib/errors";
+import { formatDateTime } from "../../lib/format";
+import { STATUS_LABEL } from "../StatusBadge";
+
+const ACTION_LABEL: Record<AuditLogDto["action"], string> = {
+  EVENT_CREATED: "이벤트 생성",
+  SETTINGS_CHANGED: "설정 변경",
+  STATUS_CHANGED: "상태 변경",
+  VOTING_RESET: "투표 초기화",
+  PARTICIPANT_TOGGLED: "참여자 상태 변경",
+};
+
+function describe(log: AuditLogDto): string {
+  const b = log.before ?? {};
+  const a = log.after ?? {};
+  switch (log.action) {
+    case "EVENT_CREATED":
+      return `정원 ${a.maxParticipants}명 · 최대 ${a.maxSelectionRank}순위`;
+    case "SETTINGS_CHANGED":
+      return `정원 ${b.maxParticipants} → ${a.maxParticipants}명 · 순위 ${b.maxSelectionRank} → ${a.maxSelectionRank}`;
+    case "STATUS_CHANGED":
+      return `${STATUS_LABEL[b.status as EventStatus]} → ${STATUS_LABEL[a.status as EventStatus]}` +
+        (a.activeCount !== undefined ? ` (활성 ${a.activeCount}명)` : "");
+    case "PARTICIPANT_TOGGLED":
+      return `${a.number}번 ${a.isActive ? "활성" : "비활성"}`;
+    case "VOTING_RESET":
+      return "투표·결과 삭제, 준비 상태로";
+  }
+}
+
+export function AuditPanel({ eventId }: { eventId: number }) {
+  const logs = useAuditLogs(eventId);
+  if (logs.isPending) return <Spinner />;
+  if (logs.isError) return <ErrorText>{errorMessage(logs.error)}</ErrorText>;
+
+  return (
+    <ol className="space-y-2">
+      {logs.data.map((log) => (
+        <li key={log.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 rounded-xl border border-line px-4 py-3 text-sm">
+          <span className="w-28 shrink-0 text-xs text-fg-muted">{formatDateTime(log.createdAt)}</span>
+          <span className="w-32 shrink-0 text-gold-300">{ACTION_LABEL[log.action]}</span>
+          <span className="text-fg">{describe(log)}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}

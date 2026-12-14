@@ -15,7 +15,7 @@ export const TEST_CONFIG: AppConfig = {
   port: 0,
   databaseUrl: null,
   databaseSsl: false,
-  adminPassword: "test-admin-password",
+  adminPin: "4826",
   sessionSecret: "test-session-secret-0123456789abcdef",
   migrationsDir: MIGRATIONS_DIR,
   pgliteDir: "",
@@ -28,8 +28,9 @@ export async function createTestContext() {
   await migrate(database, MIGRATIONS_DIR);
   const app = createApp({ db: database.db, config: TEST_CONFIG });
 
-  const admin = request.agent(app); // 쿠키 유지
-  await admin.post("/api/admin/login").send({ password: TEST_CONFIG.adminPassword }).expect(200);
+  // 관리자: PIN으로 잠금 해제 → 받은 토큰을 모든 요청의 Authorization 헤더에 붙인다
+  const unlock = await request(app).post("/api/admin/unlock").send({ pin: TEST_CONFIG.adminPin }).expect(200);
+  const admin = request.agent(app).set("Authorization", `Bearer ${unlock.body.token}`);
 
   return { app, db: database.db, admin, database, close: () => database.close() };
 }

@@ -316,7 +316,7 @@ PUT /api/guest/ballot
 ### 관리자 (`/api/admin`, 관리자 세션 필요)
 | 메서드 | 경로 | 설명 |
 |---|---|---|
-| POST | `/login` | **[가정]** 환경변수 비밀번호 → httpOnly 쿠키 세션 |
+| POST | `/unlock` | 4자리 PIN(`ADMIN_PIN`) → 토큰 발급. 토큰은 브라우저 메모리에만 두고 `Authorization: Bearer`로 전송 → **관리자 화면을 열 때마다(새로고침·새 탭) 잠금 화면**. 같은 IP 5회 실패 또는 전체 10분 내 20회 실패 시 5분 잠금 |
 | GET/POST | `/events` | 목록 / 생성 |
 | GET | `/events/:id` | 상세 (설정, 상태, 활성 인원, 허용 maxRank) |
 | PATCH | `/events/:id/settings` | `{maxParticipants?, maxSelectionRank?}` — DRAFT/OPEN만 |
@@ -363,7 +363,9 @@ PUT /api/guest/ballot
 │        [ 투표 제출 ]          │  ← 1개 이상 선택 시 활성
 └──────────────────────────────┘
 ```
+- **구현 반영:** 순위가 19개까지 늘어나도 번호를 바로 고를 수 있도록 실제 화면은 **번호 칩 → 순위 슬롯** 순서(모바일), 태블릿 이상은 좌우 2열. 칩에는 선택된 순위 배지 표시.
 - 번호를 누르면 다음 빈 순위에 들어가고, 다시 누르면 빠짐. 빠지면 아래 순위가 자동으로 당겨짐.
+- 투표 중 누군가 비활성화되면 그 번호를 선택에서 자동으로 빼고 안내.
 - ↑↓로 순위 교환. 내 번호·비활성 번호는 비활성 칩으로 표시.
 - 슬롯 목록은 세로 스택이라 순위가 19개여도 가로로 넘치지 않음. 하단 제출 버튼은 `sticky`.
 - 상태 관리: `selected: number[]` 배열 하나 (순서 = 순위). 슬롯 수는 `maxSelectionRank`로만 결정.
@@ -394,8 +396,8 @@ PUT /api/guest/ballot
 | `gold-400` | `#cf9966` | 글씨 그라디언트 하단 | 버튼 hover |
 | `gold-300` | `#f2ba71` | 날짜 글씨 하이라이트 | 주 강조색, 선택된 번호, 주 버튼 |
 | `cream-100` | `#f7e9d9` | 선반 조명 | 가장 밝은 글씨, 빛 번짐 |
-| `text` | `#f3e6d3` | — | 본문 |
-| `text-muted` | `#a88a66` | — | 보조 설명, 비활성 번호 |
+| `fg` | `#f3e6d3` | — | 본문 (Tailwind 클래스 `text-fg`) |
+| `fg-muted` | `#a88a66` | — | 보조 설명, 비활성 번호 (`text-fg-muted`) |
 | `danger` | `#d9775b` | 톤을 맞춘 주황빛 빨강 | 초기화·오류 (빨간 원색은 쓰지 않음) |
 
 **골드 글씨 그라디언트** (로고·날짜처럼 큰 제목에만):
@@ -443,23 +445,7 @@ background:
 - **관리자 화면**: 같은 색을 쓰되 장식(손글씨, 빛 번짐)은 빼고 정보 밀도를 높임.
 
 ### Tailwind 설정 (apps/web)
-```ts
-theme: { extend: {
-  colors: {
-    ink:  { 950:'#0a0502', 900:'#170d05', 800:'#271709', 700:'#3a2512' },
-    line: '#4c3016',
-    gold: { 700:'#916039', 500:'#ac8453', 400:'#cf9966', 300:'#f2ba71' },
-    cream:{ 100:'#f7e9d9' },
-    text: { DEFAULT:'#f3e6d3', muted:'#a88a66' },
-    danger:'#d9775b',
-  },
-  fontFamily: {
-    display: ['"Cormorant Garamond"', 'serif'],
-    script:  ['"Nanum Pen Script"', 'cursive'],
-    sans:    ['Pretendard', 'system-ui', 'sans-serif'],
-  },
-}}
-```
+Tailwind v4를 써서 설정 파일 대신 `apps/web/src/index.css`의 `@theme`에 토큰을 정의합니다. `--color-gold-300` → `bg-gold-300`, `text-gold-300`처럼 바로 클래스가 됩니다. 골드 그라디언트 글씨(`text-gold-gradient`), 빛 번짐(`glow`), 넓은 자간(`tracking-poster`)은 `@utility`로 추가했습니다.
 
 **대비 확인 (`ink-900` 배경 기준, 계산값):** `text` 15.6:1, `gold-300` 11.0:1, `danger` 6.1:1, `text-muted` 5.9:1, `gold-500` 5.6:1 — 모두 WCAG AA(4.5:1) 통과. 주 버튼(`gold-300` 위 `ink-950` 글씨)은 11.6:1. `gold-700`은 대비가 낮아서 글씨에는 쓰지 않고 장식에만 씁니다.
 

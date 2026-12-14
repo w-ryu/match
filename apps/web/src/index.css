@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+/*
+ * 디자인 토큰 — 업소 포스터에서 추출한 색 (docs/design.md 10-1장)
+ * Tailwind v4: @theme 변수가 곧 유틸리티 클래스가 된다 (bg-ink-900, text-gold-300 …)
+ */
+@theme {
+  --color-ink-950: #0a0502;
+  --color-ink-900: #170d05;
+  --color-ink-800: #271709;
+  --color-ink-700: #3a2512;
+  --color-line: #4c3016;
+
+  --color-gold-700: #916039;
+  --color-gold-500: #ac8453;
+  --color-gold-400: #cf9966;
+  --color-gold-300: #f2ba71;
+  --color-cream-100: #f7e9d9;
+
+  --color-fg: #f3e6d3;
+  --color-fg-muted: #a88a66;
+  --color-danger: #d9775b;
+
+  --font-display: "Cormorant Garamond", ui-serif, Georgia, serif;
+  --font-script: "Nanum Pen Script", cursive;
+  --font-sans: "Pretendard Variable", Pretendard, system-ui, -apple-system, sans-serif;
+
+  --animate-shake: shake 0.4s ease-in-out;
+  @keyframes shake {
+    0%, 100% { transform: translateX(0); }
+    20%, 60% { transform: translateX(-8px); }
+    40%, 80% { transform: translateX(8px); }
+  }
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background: var(--color-ink-950);
+  }
+  body {
+    min-height: 100dvh;
+    font-family: var(--font-sans);
+    color: var(--color-fg);
+    /* 포스터 상단의 따뜻한 조명 */
+    background:
+      radial-gradient(ellipse 80% 50% at 50% 0%, rgb(242 186 113 / 0.14), transparent 70%),
+      var(--color-ink-900);
+    background-attachment: fixed;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/* 로고·날짜처럼 큰 제목에만 쓰는 골드 그라디언트 글씨 */
+@utility text-gold-gradient {
+  background: linear-gradient(180deg, #f7dcae 0%, #e8b06c 55%, #a9763f 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* 선택된 요소의 빛 번짐 */
+@utility glow {
+  box-shadow: 0 0 24px rgb(242 186 113 / 0.35);
+}
+
+/* GRAND OPENING 처럼 넓은 자간 */
+@utility tracking-poster {
+  letter-spacing: 0.35em;
+}

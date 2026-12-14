@@ -7,12 +7,16 @@
     "apps/*"
   ],
   "scripts": {
+    "dev": "concurrently -k -n server,web -c yellow,cyan \"npm:dev:server\" \"npm:dev:web\"",
     "dev:server": "npm run dev -w @match/server",
+    "dev:web": "npm run dev -w @match/web",
+    "build:web": "npm run build -w @match/web",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
+    "concurrently": "^10.1.0",
     "fast-check": "^3.23.0",
     "typescript": "^5.7.0",
     "vitest": "^2.1.0"
