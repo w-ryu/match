@@ -26,8 +26,17 @@ export interface AppDeps {
 export function createApp({ db, config, loginThrottle = new LoginThrottle() }: AppDeps): Express {
   const app = express();
   app.disable("x-powered-by");
-  app.set("trust proxy", 1); // Railway / Vercel 프록시 뒤에서 실행
+  // 프록시 몇 단계 뒤에서 실행되는지 (로컬 1, Vercel → Railway 2). 로그인 시도 제한의 IP 판별에 쓰인다
+  app.set("trust proxy", config.trustProxy);
   app.use(express.json({ limit: "32kb" }));
+
+  // API 응답은 절대 캐시하지 않는다.
+  // Vercel은 외부 rewrite 응답을 Cache-Control 헤더대로 CDN에 캐시할 수 있어서,
+  // 이 헤더가 없으면 번호판·투표 현황이 갱신되지 않거나 다른 손님 응답이 섞일 수 있다.
+  app.use("/api", (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  });
   app.use(cookieParser());
 
   app.get("/api/health", (_req, res) => {

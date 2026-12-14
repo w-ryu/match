@@ -10,6 +10,7 @@ const envSchema = z
     SESSION_SECRET: z.string().min(32, "SESSION_SECRET은 32자 이상"),
     MIGRATIONS_DIR: z.string().default("migrations"),
     PGLITE_DIR: z.string().default(".pglite"),
+    TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(1),
   })
   .refine((env) => env.NODE_ENV !== "production" || !!env.DATABASE_URL, {
     message: "운영 환경에서는 DATABASE_URL이 필요합니다",
@@ -27,6 +28,8 @@ export interface AppConfig {
   sessionSecret: string;
   migrationsDir: string;
   pgliteDir: string;
+  /** Express trust proxy 단계 수 (로컬 1, Vercel → Railway 2) */
+  trustProxy: number;
   /** 운영(HTTPS)에서만 Secure 쿠키 (손님 쿠키) */
   secureCookies: boolean;
 }
@@ -47,6 +50,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     sessionSecret: e.SESSION_SECRET,
     migrationsDir: e.MIGRATIONS_DIR,
     pgliteDir: e.PGLITE_DIR,
+    trustProxy: e.TRUST_PROXY,
     secureCookies: e.NODE_ENV === "production",
   };
 }

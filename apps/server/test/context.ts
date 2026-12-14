@@ -19,6 +19,7 @@ export const TEST_CONFIG: AppConfig = {
   sessionSecret: "test-session-secret-0123456789abcdef",
   migrationsDir: MIGRATIONS_DIR,
   pgliteDir: "",
+  trustProxy: 1,
   secureCookies: false,
 };
 

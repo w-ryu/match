@@ -94,3 +94,12 @@ describe("관리자 PIN 잠금", () => {
     expect(loadConfig({ ...base, ADMIN_PIN: "0427" }).adminPin).toBe("0427");
   });
 });
+
+describe("응답 캐시", () => {
+  it("모든 API 응답에 Cache-Control: no-store (Vercel CDN 캐시 방지)", async () => {
+    const health = await request(ctx.app).get("/api/health").expect(200);
+    expect(health.headers["cache-control"]).toBe("no-store");
+    const board = await request(ctx.app).get("/api/current").expect(200);
+    expect(board.headers["cache-control"]).toBe("no-store");
+  });
+});
