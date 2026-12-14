@@ -73,7 +73,7 @@ export function adminAuthRouter(config: AppConfig, throttle = new LoginThrottle(
     const ip = req.ip ?? "unknown";
 
     const state = throttle.check(ip);
-    if (state.locked) {
+    if ("retryAfterSec" in state) {
       res.setHeader("Retry-After", String(state.retryAfterSec));
       throw new AppError(429, "LOGIN_LOCKED", { retryAfterSec: state.retryAfterSec });
     }
@@ -82,7 +82,8 @@ export function adminAuthRouter(config: AppConfig, throttle = new LoginThrottle(
     const parsed = unlockBody.safeParse(req.body);
     if (!parsed.success || !pinMatches(parsed.data.pin, config.adminPin)) {
       const after = throttle.recordFailure(ip);
-      if (after.locked) {
+      // 판별 유니언을 "in"으로 좁힌다 (strict 설정이 다른 빌드 도구에서도 타입 오류가 나지 않게)
+      if ("retryAfterSec" in after) {
         res.setHeader("Retry-After", String(after.retryAfterSec));
         throw new AppError(429, "LOGIN_LOCKED", { retryAfterSec: after.retryAfterSec });
       }
